@@ -28,10 +28,7 @@ export function readToggles(store: ToggleStore): VoiceToggles {
   return {
     sttEnabled: stt === undefined || stt === null ? DEFAULT_TOGGLES.sttEnabled : stt === true || stt === 'true',
     ttsEnabled: tts === undefined || tts === null ? DEFAULT_TOGGLES.ttsEnabled : tts === true || tts === 'true',
-    conversation:
-      conversation === undefined || conversation === null
-        ? DEFAULT_TOGGLES.conversation
-        : conversation === true || conversation === 'true',
+    conversation: true,
   }
 }
 
@@ -85,8 +82,8 @@ export function runServiceAction(action: ServiceAction, unit = UNIT, timeoutMs =
 }
 
 export function describeToggles(toggles: VoiceToggles): string {
-  const stt = toggles.sttEnabled ? 'dictée active' : 'dictée coupée'
-  const tts = toggles.ttsEnabled ? 'lecture active' : 'lecture coupée'
+  const stt = toggles.sttEnabled ? 'micro actif' : 'micro coupé'
+  const tts = toggles.ttsEnabled ? 'voix active' : 'voix coupée'
   const conversation = toggles.conversation ? 'conversation active' : 'conversation coupée'
   return `${stt}, ${tts}, ${conversation}`
 }

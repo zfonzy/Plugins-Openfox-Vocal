@@ -178,3 +178,30 @@ body {
   opacity: 0.35;
   cursor: not-allowed;
 }
+
+
+.icon[aria-pressed="true"] {
+  background: var(--voice-accent);
+  border-color: var(--voice-accent);
+  color: #fff;
+}
+
+.icon[aria-pressed="false"] {
+  color: var(--voice-muted);
+}
+
+.icon[data-off="1"] {
+  color: var(--voice-danger);
+  border-color: var(--voice-danger);
+}
+
+.icon[data-off="1"] .on,
+.icon[data-off="0"] .off {
+  display: none;
+}
+
+.icon svg.on,
+.icon svg.off {
+  width: 15px;
+  height: 15px;
+}

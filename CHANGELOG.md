@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.9.0
+
+### Modifié
+
+- **Un seul mode : la conversation.** Les notions « dictée », « lecture » et « veille » disparaissent
+  de l'interface : deux boutons seulement — **micro** (écoute continue) et **voix** (lecture).
+- La conversation continue est toujours active (plus d'interrupteur dédié).
+- Textes de statut neutres : « Parlez quand vous voulez », « Je vous écoute… », « Envoyé · réponse
+  en cours », « Voix… ».
+
+### Ajouté
+
+- Auteur : **Neo035**.
+
 ## 1.8.0
 
 ### Ajouté

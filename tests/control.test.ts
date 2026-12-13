@@ -45,13 +45,12 @@ describe('writeToggle', () => {
 })
 
 describe('conversation toggle', () => {
-  it('is on by default and persists independently', () => {
+  it('is always active (single conversation mode)', () => {
     const store = memoryStore()
     expect(readToggles(store).conversation).toBe(true)
     const toggles = writeToggle(store, 'conversation', false)
-    expect(toggles).toEqual({ sttEnabled: true, ttsEnabled: true, conversation: false })
-    expect(toggleValue(toggles, 'conversation')).toBe(false)
-    expect(store.data.get('toggles.conversation')).toBe(false)
+    expect(toggles.conversation).toBe(true)
+    expect(toggleValue(toggles, 'conversation')).toBe(true)
   })
 })
 
@@ -70,7 +69,7 @@ describe('isLocalServiceUrl', () => {
 describe('describeToggles', () => {
   it('summarizes the state in French', () => {
     expect(describeToggles({ sttEnabled: true, ttsEnabled: false, conversation: true })).toBe(
-      'dictée active, lecture coupée, conversation active',
+      'micro actif, voix coupée, conversation active',
     )
   })
 })
