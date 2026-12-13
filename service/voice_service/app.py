@@ -4,6 +4,7 @@ import logging
 import os
 import threading
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -118,6 +119,7 @@ def text_to_speech(request: TTSRequest) -> Response:
         spoken = plain_to_speech(request.text, options)
     if not spoken:
         raise HTTPException(status_code=400, detail="nothing to speak after rendering")
+    logger.info("tts: %d chars | %s", len(spoken), spoken[:100].replace("\n", " "))
     try:
         samples = engines.synthesize(spoken, voice=request.voice, speed=request.speed)
     except Exception as error:
@@ -130,7 +132,7 @@ def text_to_speech(request: TTSRequest) -> Response:
         content=payload,
         media_type="audio/wav",
         headers={
-            "X-Spoken-Text": spoken[:400].replace("\n", " "),
+            "X-Spoken-Text": quote(spoken[:400].replace("\n", " "), safe=""),
             "X-Spoken-Chars": str(len(spoken)),
             "X-Audio-Seconds": f"{samples.size / SAMPLE_RATE:.2f}",
         },
@@ -145,4 +147,5 @@ def render(request: TTSRequest) -> dict[str, Any]:
         if request.format == "markdown"
         else plain_to_speech(request.text, options)
     )
+    logger.info("render: %d chars | %s", len(spoken), spoken[:120].replace("\n", " "))
     return {"spoken": spoken, "chars": len(spoken)}

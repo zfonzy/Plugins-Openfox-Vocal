@@ -56,6 +56,8 @@
     startedAt: 0,
     cursor: 0,
     lastAssistantId: null,
+    pending: { id: null, length: 0, stable: 0 },
+    spoken: { id: null, length: 0 },
     audio: null,
     queue: [],
     playbackToken: 0,
@@ -71,6 +73,7 @@
     noiseFloor: 0.012,
     calibration: [],
     peak: 0,
+    events: [],
     standby: false,
     source: null,
     muted: false,
@@ -91,6 +94,11 @@
     const base = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true }
     if (config.inputDevice) base.deviceId = { exact: config.inputDevice }
     return base
+  }
+
+  function trace(label) {
+    state.events.push(`${new Date().toISOString().slice(11, 23)} ${label}`)
+    while (state.events.length > 40) state.events.shift()
   }
 
   function applyToggles() {
@@ -729,6 +737,7 @@
   }
 
   function stopPlayback() {
+    trace('stopPlayback')
     state.playbackToken += 1
     state.queue = []
     unmuteCapture()
@@ -757,11 +766,13 @@
   async function drainQueue() {
     if (state.speaking) return
     state.speaking = true
+    trace(`drain start q=${state.queue.length} token=${state.playbackToken}`)
     muteCapture()
     const token = state.playbackToken
     els.read.classList.add('active')
     while (state.queue.length > 0 && token === state.playbackToken) {
       const sentence = state.queue.shift()
+      trace(`speak q=${state.queue.length} len=${sentence.length}`)
       setStatus(state.queue.length > 0 ? `Lecture… ${state.queue.length + 1} phrases` : 'Lecture…')
       try {
         const response = await fetch(`${config.service}/tts`, {
@@ -774,14 +785,22 @@
             format: 'plain',
           }),
         })
-        if (!response.ok) continue
+        if (!response.ok) {
+          trace(`tts http ${response.status}`)
+          state.skipped = (state.skipped || 0) + 1
+          continue
+        }
         const blob = await response.blob()
+        trace(`blob ${blob.size}`)
         await playBlob(blob, token)
+        trace('played')
       } catch (error) {
-        setStatus('Synthèse indisponible', true)
-        break
+        trace(`erreur tts: ${error && error.message ? error.message : error}`)
+        state.skipped = (state.skipped || 0) + 1
+        continue
       }
     }
+    trace(`drain end token=${token} cur=${state.playbackToken}`)
     if (token === state.playbackToken) {
       state.speaking = false
       els.read.classList.remove('active')
@@ -888,6 +907,7 @@
       const payload = await response.json()
       const spoken = (payload.spoken || '').trim()
       if (!spoken) return
+      setStatus(`Lecture · ${spoken.length} caractères`)
       enqueue(spoken, true)
     } catch (error) {
       setStatus('Synthèse indisponible', true)
@@ -909,14 +929,41 @@
       if (!state.primed) {
         state.primed = true
         state.lastAssistantId = last ? last.id : null
+        if (last) state.spoken = { id: last.id, length: (last.content || '').length }
         return
       }
       if (!last) return
-      if (last.id === state.lastAssistantId) return
+
+      const content = last.content || ''
+      if (state.spoken.id === last.id) {
+        if (content.length > state.spoken.length + 40) {
+          const delta = content.slice(state.spoken.length)
+          state.spoken.length = content.length
+          state.lastAssistantId = last.id
+          if (config.readReplies && state.ttsEnabled) {
+            await speakReply(delta)
+          }
+        }
+        return
+      }
+
+      if (state.pending.id !== last.id) {
+        state.pending = { id: last.id, length: content.length, stable: 0 }
+        return
+      }
+      if (state.pending.length !== content.length) {
+        state.pending.length = content.length
+        state.pending.stable = 0
+        return
+      }
+      state.pending.stable += 1
+      if (state.pending.stable < 2) return
+
       state.lastAssistantId = last.id
+      state.spoken = { id: last.id, length: content.length }
       state.awaitingReply = false
       if (config.readReplies && state.ttsEnabled) {
-        await speakReply(last.content)
+        await speakReply(content)
       } else if (state.conversation) {
         scheduleListen(600)
       }
@@ -1085,6 +1132,8 @@
       peak: state.peak,
       audio: audioCtx ? audioCtx.state : 'none',
       queue: state.queue.length,
+      token: state.playbackToken,
+      events: state.events.slice(-12),
     }
   }
 

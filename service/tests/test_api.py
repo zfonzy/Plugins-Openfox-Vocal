@@ -84,6 +84,12 @@ def test_tts_returns_wav_audio(client):
     assert "Titre" in response.headers["x-spoken-text"]
 
 
+def test_tts_handles_french_apostrophes(client):
+    response = client.post("/tts", json={"text": "Ce n’était pas le plugin, c’était l’audio.", "format": "plain"})
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "audio/wav"
+
+
 def test_tts_rejects_empty_text(client):
     response = client.post("/tts", json={"text": "", "format": "plain"})
     assert response.status_code == 422

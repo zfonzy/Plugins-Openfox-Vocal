@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.7.0
+
+### Corrigé (critique)
+
+- **Lecture coupée après la première phrase** : l'en-tête `X-Spoken-Text` contenait l'apostrophe
+  typographique française `’`, non encodable en latin-1, ce qui faisait échouer chaque réponse
+  `/tts` en `UnicodeEncodeError` (HTTP 500). L'en-tête est désormais encodé en pourcent.
+- Le lecteur ne s'arrête plus sur une phrase en échec : elle est sautée, la suite continue.
+- Lecture des réponses en cours de streaming : attente de stabilité avant de lire, puis relecture
+  du complément si le texte continue d'arriver.
+
 ## 1.6.0
 
 ### Ajouté
