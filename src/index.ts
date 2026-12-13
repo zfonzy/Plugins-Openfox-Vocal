@@ -172,6 +172,7 @@ export function register(registry: PluginRegistry): void {
         progressNotes: settings.progressNotes && toggles.ttsEnabled,
         hotkey: settings.hotkey,
         inputDevice: settings.inputDevice,
+        sensitivity: settings.sensitivity,
         silenceMs: settings.silenceMs,
         maxSeconds: settings.maxSeconds,
         sttEnabled: toggles.sttEnabled,

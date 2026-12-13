@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.10.0
+
+### Ajouté
+
+- **Fin d'énoncé automatique plus fiable** : seuil de voix et seuil de silence distincts
+  (hystérésis), adaptation du bruit de fond à la hausse, arrêt garanti après deux fois le silence
+  configuré, et rejet des énoncés trop courts.
+- **Sensibilité du micro** (réglage + panneau) : à augmenter si le bruit ambiant ou une télé
+  déclenche l'écoute.
+
 ## 1.9.0
 
 ### Modifié

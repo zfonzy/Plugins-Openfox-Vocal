@@ -19,6 +19,7 @@
     sttEnabled: params.get('stt') !== '0',
     ttsEnabled: params.get('tts') !== '0',
     conversation: params.get('conv') === '1',
+    sensitivity: params.get('sens') || '1',
     inputDevice: params.get('mic') || '',
   }
 
@@ -70,6 +71,9 @@
     peak: 0,
     events: [],
     standby: false,
+    speechPeak: 0,
+    ambient: [],
+    speechFrames: 0,
     source: null,
     muted: false,
     detecting: false,
@@ -173,6 +177,7 @@
     state.ring = []
     state.buffer = []
     state.detecting = false
+    state.speechPeak = 0
     state.peak = 0
     state.processor.onaudioprocess = function (event) {
       onStandbyFrame(event.inputBuffer.getChannelData(0))
@@ -268,6 +273,19 @@
     if (state.ring.length > 16) state.ring.shift()
 
     const now = Date.now()
+    if (!state.detecting) {
+      state.ambient.push(rms)
+      if (state.ambient.length > 60) state.ambient.shift()
+      if (state.ambient.length >= 20) {
+        const sorted = state.ambient.slice().sort(function (a, b) {
+          return a - b
+        })
+        const median = sorted[Math.floor(sorted.length / 2)]
+        const target = Math.min(0.08, Math.max(0.005, median * 2.0))
+        state.noiseFloor = state.noiseFloor * 0.85 + target * 0.15
+      }
+    }
+
     if (!state.detecting && rms > state.noiseFloor * 0.7 && state.noiseFloor > 0.008) {
       state.quietFrames = (state.quietFrames || 0) + 1
       if (state.quietFrames > 120) {
@@ -276,22 +294,38 @@
       }
     }
 
-    if (rms > state.noiseFloor) {
+    const sensitivity = Number(config.sensitivity) > 0 ? Number(config.sensitivity) : 1
+    const voiceThreshold = Math.max(state.noiseFloor * 1.6 * sensitivity, 0.006)
+    const silenceThreshold = Math.max(state.noiseFloor * 1.15 * sensitivity, state.speechPeak * 0.12)
+
+    if (rms > voiceThreshold) {
       state.quietFrames = 0
       if (!state.detecting) {
         state.detecting = true
         state.buffer = state.ring.slice()
         state.startedAt = now
+        state.speechPeak = rms
+        state.speechFrames = 1
         els.meter.classList.add('live')
         startTimer()
         setStatus('Je vous écoute…')
       }
       state.lastVoiceAt = now
+      state.speechFrames = (state.speechFrames || 0) + 1
+      if (rms > state.speechPeak) state.speechPeak = rms
     }
 
     if (!state.detecting) return
     state.buffer.push(copy)
-    if (now - state.lastVoiceAt > config.silenceMs) {
+
+    const silentFor = now - state.lastVoiceAt
+    if (silentFor > config.silenceMs && rms < silenceThreshold) {
+      trace(`fin: silence ${silentFor} ms · rms ${rms.toFixed(3)} · seuil ${silenceThreshold.toFixed(3)}`)
+      finishUtterance()
+      return
+    }
+    if (silentFor > config.silenceMs * 2.5) {
+      trace(`fin: silence long ${silentFor} ms`)
       finishUtterance()
       return
     }
@@ -301,16 +335,20 @@
   function finishUtterance() {
     if (!state.detecting) return
     state.detecting = false
+    state.speechPeak = 0
     els.meter.classList.remove('live')
     stopTimer()
     const chunks = state.buffer
     state.buffer = []
     state.ring = []
     resetMeter()
-    if (chunks.length < 3) {
+    if (chunks.length < 3 || (state.speechFrames || 0) < 6) {
+      trace(`ignoré: trop court (${state.speechFrames || 0} trames)`)
+      state.speechFrames = 0
       setStatus('Parlez quand vous voulez')
       return
     }
+    state.speechFrames = 0
     const merged = downsample(mergeChunks(chunks), state.sampleRate || TARGET_RATE)
     state.speechDetected = true
     void transcribeAudio(encodeWav(merged, TARGET_RATE))
@@ -348,6 +386,7 @@
         config.progressNotes = Boolean(result.settings.progressNotes)
         config.language = result.settings.language || config.language
         config.inputDevice = result.settings.inputDevice || ''
+        config.sensitivity = String(result.settings.sensitivity || '1')
       }
     } catch (error) {
       /* silent */
