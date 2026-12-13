@@ -184,7 +184,7 @@ var DEFAULT_SETTINGS = {
   speed: 1,
   autoSend: true,
   readReplies: true,
-  readMode: "summary",
+  readMode: "full",
   readCode: false,
   progressNotes: true,
   hotkey: "ctrl+shift+space",
@@ -206,7 +206,7 @@ function normalizeBaseUrl(raw) {
 }
 function normalizeSettings(raw) {
   const values = raw ?? {};
-  const readMode = values.readMode === "full" ? "full" : "summary";
+  const readMode = values.readMode === void 0 ? DEFAULT_SETTINGS.readMode : values.readMode === "summary" ? "summary" : "full";
   return {
     serviceUrl: normalizeBaseUrl(values.serviceUrl),
     assetBase: typeof values.assetBase === "string" && values.assetBase.trim() ? values.assetBase.trim().replace(/\/+$/, "") : DEFAULT_SETTINGS.assetBase,
@@ -282,13 +282,13 @@ var settingsSchema = {
       type: "select",
       label: { en: "Reading mode", fr: "Mode de lecture" },
       description: {
-        en: "Summary: the model writes a short spoken summary. Full: the whole reply is rendered.",
-        fr: "R\xE9sum\xE9 : le mod\xE8le \xE9crit un court r\xE9sum\xE9 parl\xE9. Int\xE9gral : toute la r\xE9ponse est rendue."
+        en: "Full: the written reply is read entirely (code announced). Summary: a short spoken summary is read instead.",
+        fr: "Int\xE9gral : la r\xE9ponse \xE9crite est lue en entier (code annonc\xE9). R\xE9sum\xE9 : un court r\xE9sum\xE9 parl\xE9 est lu \xE0 la place."
       },
-      default: "summary",
+      default: "full",
       options: [
-        { value: "summary", label: { en: "Spoken summary", fr: "R\xE9sum\xE9 parl\xE9" } },
-        { value: "full", label: { en: "Full reply", fr: "R\xE9ponse int\xE9grale" } }
+        { value: "full", label: { en: "Full written reply", fr: "R\xE9ponse \xE9crite int\xE9grale" } },
+        { value: "summary", label: { en: "Spoken summary", fr: "R\xE9sum\xE9 parl\xE9" } }
       ]
     },
     {

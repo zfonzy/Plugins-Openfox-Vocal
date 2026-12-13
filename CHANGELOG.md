@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.3.0
+
+### Modifié
+
+- La **parole est le mode principal** ; la synthèse lit désormais **la réponse écrite intégrale**
+  (`readMode` = `full` par défaut), le Markdown restant intact à l'écran.
+- Lecture progressive : `/render` découpe la réponse en phrases, puis synthèse phrase par phrase
+  pour que la voix démarre en moins d'une seconde.
+- Normalisation du niveau côté navigateur (+ repli serveur sans VAD) pour les micros faibles.
+- Lecture audio via Web Audio déverrouillée au premier clic, avec message explicite si le
+  navigateur bloque encore le son.
+
+### Corrigé
+
+- Ordre des phrases lu à l'envers sur les réponses longues.
+
 ## 1.2.0
 
 ### Ajouté

@@ -20,16 +20,16 @@ describe('normalizeSettings', () => {
     const settings = normalizeSettings({})
     expect(settings.serviceUrl).toBe('http://127.0.0.1:8791')
     expect(settings.readReplies).toBe(true)
-    expect(settings.readMode).toBe('summary')
+    expect(settings.readMode).toBe('full')
     expect(settings.autoSend).toBe(true)
   })
 
   it('coerces strings and clamps numbers', () => {
-    const settings = normalizeSettings({ autoSend: 'false', speed: 9, silenceMs: 10, readMode: 'full' })
+    const settings = normalizeSettings({ autoSend: 'false', speed: 9, silenceMs: 10, readMode: 'summary' })
     expect(settings.autoSend).toBe(false)
     expect(settings.speed).toBe(2)
     expect(settings.silenceMs).toBe(300)
-    expect(settings.readMode).toBe('full')
+    expect(settings.readMode).toBe('summary')
   })
 })
 

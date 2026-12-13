@@ -24,7 +24,7 @@ export const DEFAULT_SETTINGS: VoiceSettings = {
   speed: 1,
   autoSend: true,
   readReplies: true,
-  readMode: 'summary',
+  readMode: 'full',
   readCode: false,
   progressNotes: true,
   hotkey: 'ctrl+shift+space',
@@ -50,7 +50,7 @@ export function normalizeBaseUrl(raw: unknown): string {
 
 export function normalizeSettings(raw: Record<string, unknown> | undefined): VoiceSettings {
   const values = raw ?? {}
-  const readMode = values.readMode === 'full' ? 'full' : 'summary'
+  const readMode = values.readMode === undefined ? DEFAULT_SETTINGS.readMode : values.readMode === 'summary' ? 'summary' : 'full'
   return {
     serviceUrl: normalizeBaseUrl(values.serviceUrl),
     assetBase:
@@ -133,13 +133,13 @@ export const settingsSchema: PluginSettingsSchema = {
       type: 'select',
       label: { en: 'Reading mode', fr: 'Mode de lecture' },
       description: {
-        en: 'Summary: the model writes a short spoken summary. Full: the whole reply is rendered.',
-        fr: 'Résumé : le modèle écrit un court résumé parlé. Intégral : toute la réponse est rendue.',
+        en: 'Full: the written reply is read entirely (code announced). Summary: a short spoken summary is read instead.',
+        fr: 'Intégral : la réponse écrite est lue en entier (code annoncé). Résumé : un court résumé parlé est lu à la place.',
       },
-      default: 'summary',
+      default: 'full',
       options: [
+        { value: 'full', label: { en: 'Full written reply', fr: 'Réponse écrite intégrale' } },
         { value: 'summary', label: { en: 'Spoken summary', fr: 'Résumé parlé' } },
-        { value: 'full', label: { en: 'Full reply', fr: 'Réponse intégrale' } },
       ],
     },
     {

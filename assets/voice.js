@@ -671,8 +671,8 @@
   function enqueue(text, priority) {
     if (!text) return
     const sentences = splitSentences(text)
-    if (priority) state.queue.unshift.apply(state.queue, sentences.reverse())
-    else state.queue.push.apply(state.queue, sentences)
+    if (priority) state.queue = sentences.concat(state.queue)
+    else state.queue = state.queue.concat(sentences)
     void drainQueue()
   }
 
@@ -789,31 +789,26 @@
   }
 
   async function speakReply(content) {
-    const summary = config.readMode === 'summary' ? extractSpokenSummary(content) || fallbackSummary(content) : null
     if (config.readMode === 'summary') {
+      const summary = extractSpokenSummary(content) || fallbackSummary(content)
       if (summary) enqueue(summary, true)
       return
     }
     try {
-      const response = await fetch(`${config.service}/tts`, {
+      const response = await fetch(`${config.service}/render`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           text: content,
-          voice: config.voice,
-          speed: config.speed,
           format: 'markdown',
           options: { read_code: config.readCode },
         }),
       })
       if (!response.ok) return
-      const blob = await response.blob()
-      state.speaking = true
-      els.read.classList.add('active')
-      await playBlob(blob, state.playbackToken)
-      state.speaking = false
-      els.read.classList.remove('active')
-      setStatus('Prêt')
+      const payload = await response.json()
+      const spoken = (payload.spoken || '').trim()
+      if (!spoken) return
+      enqueue(spoken, true)
     } catch (error) {
       setStatus('Synthèse indisponible', true)
     }

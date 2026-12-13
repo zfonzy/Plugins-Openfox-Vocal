@@ -8,8 +8,8 @@ Le principe reprend celui de Cursor : deux usages distincts, un bouton dans la z
 | Usage | Ce que ça fait |
 | --- | --- |
 | **Dictée** | bouton micro (ou `Ctrl+Shift+Espace`) : la parole devient du texte, inséré dans le champ de saisie ou envoyé directement |
-| **Lecture** | la réponse de l'assistant est lue par une voix française ; par défaut c'est un **résumé parlé** écrit par le modèle, le Markdown affiché restant intégral |
-| **Veille vocale** | le micro reste ouvert : dès que vous parlez, la phrase est capturée, transcrite, envoyée, la réponse est lue, puis la veille reprend — sans clic |
+| **Lecture** | la réponse est **écrite dans le chat** (Markdown intact) **et lue à voix haute en entier** par la voix française ; un mode « résumé parlé » reste disponible |
+| **Veille vocale** (priorité) | le micro reste ouvert : dès que vous parlez, la phrase est capturée, transcrite, envoyée, la réponse est lue, puis la veille reprend — sans clic |
 | **Pilotage** | trois interrupteurs persistants (dictée / lecture / conversation), panneau de contrôle avec état du moteur, démarrage/arrêt du service et tests |
 
 ## Architecture
@@ -100,7 +100,7 @@ La barre vocale apparaît au-dessus du champ de saisie, dans une session ouverte
 | `speed` | `1` | vitesse de lecture |
 | `autoSend` | `true` | validation automatique : la dictée est envoyée dès la fin de la parole (`false` = insérée dans le champ pour relecture) |
 | `readReplies` | `true` | lire les réponses |
-| `readMode` | `summary` | `summary` = résumé parlé du modèle, `full` = réponse intégrale rendue |
+| `readMode` | `full` | `full` = la réponse écrite est lue en entier (code annoncé), `summary` = court résumé parlé |
 | `readCode` | `false` | lire les blocs de code (mode intégral) |
 | `progressNotes` | `true` | annonces de progression |
 | `hotkey` | `ctrl+shift+space` | raccourci de dictée |
