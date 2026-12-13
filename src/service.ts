@@ -52,6 +52,7 @@ export function buildFrameUrl(options: {
   readCode: boolean
   progressNotes: boolean
   hotkey: string
+  inputDevice?: string
   silenceMs: number
   maxSeconds: number
   sttEnabled?: boolean
@@ -70,6 +71,7 @@ export function buildFrameUrl(options: {
     readcode: options.readCode ? '1' : '0',
     progress: options.progressNotes ? '1' : '0',
     hotkey: options.hotkey,
+    mic: options.inputDevice || '',
     silence: String(options.silenceMs),
     maxseconds: String(options.maxSeconds),
     stt: options.sttEnabled === false ? '0' : '1',

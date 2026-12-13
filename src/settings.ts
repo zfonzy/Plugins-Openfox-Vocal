@@ -12,6 +12,7 @@ export interface VoiceSettings {
   readCode: boolean
   progressNotes: boolean
   hotkey: string
+  inputDevice: string
   silenceMs: number
   maxSeconds: number
 }
@@ -28,6 +29,7 @@ export const DEFAULT_SETTINGS: VoiceSettings = {
   readCode: false,
   progressNotes: true,
   hotkey: 'ctrl+shift+space',
+  inputDevice: '',
   silenceMs: 900,
   maxSeconds: 60,
 }
@@ -69,6 +71,7 @@ export function normalizeSettings(raw: Record<string, unknown> | undefined): Voi
     progressNotes: values.progressNotes === undefined ? true : values.progressNotes === true || values.progressNotes === 'true',
     hotkey:
       typeof values.hotkey === 'string' && values.hotkey.trim() ? values.hotkey.trim() : DEFAULT_SETTINGS.hotkey,
+    inputDevice: typeof values.inputDevice === 'string' ? values.inputDevice.trim() : '',
     silenceMs: clamp(Number(values.silenceMs ?? DEFAULT_SETTINGS.silenceMs), 300, 3000),
     maxSeconds: clamp(Number(values.maxSeconds ?? DEFAULT_SETTINGS.maxSeconds), 5, 300),
   }
@@ -163,6 +166,16 @@ export const settingsSchema: PluginSettingsSchema = {
       type: 'text',
       label: { en: 'Dictation shortcut', fr: 'Raccourci de dictée' },
       default: DEFAULT_SETTINGS.hotkey,
+    },
+    {
+      key: 'inputDevice',
+      type: 'text',
+      label: { en: 'Microphone device id', fr: 'Identifiant du microphone' },
+      description: {
+        en: 'Leave empty for the browser default. Pick a device in the Voice control panel.',
+        fr: 'Laisser vide pour le micro par défaut du navigateur. Choisis un appareil dans le panneau de pilotage.',
+      },
+      default: '',
     },
     {
       key: 'silenceMs',

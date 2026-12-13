@@ -18,6 +18,7 @@
     svcStop: document.getElementById('svc-stop'),
     svcRefresh: document.getElementById('svc-refresh'),
     svcLog: document.getElementById('svc-log'),
+    mic: document.getElementById('set-mic'),
     voice: document.getElementById('set-voice'),
     speed: document.getElementById('set-speed'),
     readMode: document.getElementById('set-readmode'),
@@ -106,6 +107,7 @@
         els.voice.value = result.settings.voice
         els.speed.value = String(result.settings.speed)
         els.readMode.value = result.settings.readMode
+        void loadMicrophones(result.settings.inputDevice || '')
         els.autoSend.value = result.settings.autoSend ? '1' : '0'
       }
       return result
@@ -128,7 +130,7 @@
       const labels = {
         stt: state.toggles.sttEnabled ? 'Dictée activée' : 'Dictée coupée',
         tts: state.toggles.ttsEnabled ? 'Lecture activée' : 'Lecture coupée',
-        conversation: state.toggles.conversation ? 'Conversation activée' : 'Conversation coupée',
+        conversation: state.toggles.conversation ? 'Veille activée' : 'Veille coupée',
       }
       setBadge(labels[target] || 'Mis à jour', 'on')
       await refresh()
@@ -154,6 +156,7 @@
 
   async function saveSettings() {
     const values = {
+      inputDevice: els.mic.value || '',
       voice: els.voice.value.trim() || 'ff_siwis',
       speed: Number(els.speed.value) || 1,
       readMode: els.readMode.value,
@@ -170,6 +173,25 @@
       state.settings = Object.assign({}, state.settings, values)
     } catch (error) {
       els.saveState.textContent = 'Échec réseau'
+    }
+  }
+
+  async function loadMicrophones(selected) {
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices()
+      const inputs = devices.filter(function (device) {
+        return device.kind === 'audioinput'
+      })
+      els.mic.innerHTML = '<option value="">Micro par défaut</option>'
+      inputs.forEach(function (device, index) {
+        const option = document.createElement('option')
+        option.value = device.deviceId
+        option.textContent = device.label || `Micro ${index + 1}`
+        els.mic.appendChild(option)
+      })
+      if (selected) els.mic.value = selected
+    } catch (error) {
+      /* enumeration requires permission */
     }
   }
 
@@ -344,6 +366,9 @@
     void refresh()
   })
   els.save.addEventListener('click', function () {
+    void saveSettings()
+  })
+  els.mic.addEventListener('change', function () {
     void saveSettings()
   })
   els.testTts.addEventListener('click', function () {

@@ -165,6 +165,7 @@ function buildFrameUrl(options) {
     readcode: options.readCode ? "1" : "0",
     progress: options.progressNotes ? "1" : "0",
     hotkey: options.hotkey,
+    mic: options.inputDevice || "",
     silence: String(options.silenceMs),
     maxseconds: String(options.maxSeconds),
     stt: options.sttEnabled === false ? "0" : "1",
@@ -188,6 +189,7 @@ var DEFAULT_SETTINGS = {
   readCode: false,
   progressNotes: true,
   hotkey: "ctrl+shift+space",
+  inputDevice: "",
   silenceMs: 900,
   maxSeconds: 60
 };
@@ -219,6 +221,7 @@ function normalizeSettings(raw) {
     readCode: values.readCode === true || values.readCode === "true",
     progressNotes: values.progressNotes === void 0 ? true : values.progressNotes === true || values.progressNotes === "true",
     hotkey: typeof values.hotkey === "string" && values.hotkey.trim() ? values.hotkey.trim() : DEFAULT_SETTINGS.hotkey,
+    inputDevice: typeof values.inputDevice === "string" ? values.inputDevice.trim() : "",
     silenceMs: clamp(Number(values.silenceMs ?? DEFAULT_SETTINGS.silenceMs), 300, 3e3),
     maxSeconds: clamp(Number(values.maxSeconds ?? DEFAULT_SETTINGS.maxSeconds), 5, 300)
   };
@@ -312,6 +315,16 @@ var settingsSchema = {
       type: "text",
       label: { en: "Dictation shortcut", fr: "Raccourci de dict\xE9e" },
       default: DEFAULT_SETTINGS.hotkey
+    },
+    {
+      key: "inputDevice",
+      type: "text",
+      label: { en: "Microphone device id", fr: "Identifiant du microphone" },
+      description: {
+        en: "Leave empty for the browser default. Pick a device in the Voice control panel.",
+        fr: "Laisser vide pour le micro par d\xE9faut du navigateur. Choisis un appareil dans le panneau de pilotage."
+      },
+      default: ""
     },
     {
       key: "silenceMs",
@@ -460,6 +473,7 @@ function register(registry) {
         readCode: settings.readCode,
         progressNotes: settings.progressNotes && toggles.ttsEnabled,
         hotkey: settings.hotkey,
+        inputDevice: settings.inputDevice,
         silenceMs: settings.silenceMs,
         maxSeconds: settings.maxSeconds,
         sttEnabled: toggles.sttEnabled,

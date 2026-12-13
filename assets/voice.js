@@ -19,6 +19,7 @@
     sttEnabled: params.get('stt') !== '0',
     ttsEnabled: params.get('tts') !== '0',
     conversation: params.get('conv') === '1',
+    inputDevice: params.get('mic') || '',
   }
 
   const TOKEN = window.localStorage.getItem('openfox_token') || ''
@@ -32,6 +33,7 @@
     timer: document.getElementById('timer'),
     timerValue: document.getElementById('timer-value'),
     status: document.getElementById('status'),
+    level: document.getElementById('level'),
     read: document.getElementById('read'),
     stop: document.getElementById('stop'),
     toggleStt: document.getElementById('toggle-stt'),
@@ -69,6 +71,8 @@
     calibration: [],
     peak: 0,
     standby: false,
+    source: null,
+    muted: false,
     detecting: false,
     ring: [],
     buffer: [],
@@ -81,6 +85,12 @@
   state.sttEnabled = config.sttEnabled
   state.ttsEnabled = config.ttsEnabled
   state.conversation = config.conversation
+
+  function audioConstraints() {
+    const base = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+    if (config.inputDevice) base.deviceId = { exact: config.inputDevice }
+    return base
+  }
 
   function applyToggles() {
     els.toggleStt.setAttribute('aria-pressed', String(state.sttEnabled))
@@ -129,6 +139,7 @@
     if (!state.conversation || state.paused || !state.sttEnabled) return
     if (state.recording || state.busy || state.speaking) return
     if (state.queue.length > 0) return
+    if (state.muted) unmuteCapture()
     if (state.standby) {
       setStatus('Veille · parlez quand vous voulez')
       return
@@ -140,16 +151,17 @@
     if (state.standby || state.recording || !state.sttEnabled || state.paused) return
     try {
       state.stream = await navigator.mediaDevices.getUserMedia({
-        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        audio: audioConstraints(),
       })
     } catch (error) {
       setStatus('Micro refusé — autorise le microphone pour OpenFox', true)
-      state.paused = true
       return
     }
     state.context = new (window.AudioContext || window.webkitAudioContext)()
     state.sampleRate = state.context.sampleRate
     const source = state.context.createMediaStreamSource(state.stream)
+    state.source = source
+    state.muted = false
     state.processor = state.context.createScriptProcessor(2048, 1, 1)
     state.calibration = []
     state.ring = []
@@ -166,10 +178,40 @@
     setStatus('Veille · parlez quand vous voulez')
   }
 
+  function muteCapture() {
+    if (!state.standby || state.muted || !state.source) return
+    try {
+      state.source.disconnect(state.processor)
+    } catch (error) {
+      /* already disconnected */
+    }
+    state.muted = true
+    state.ring.length = 0
+    state.buffer = []
+    state.detecting = false
+    els.meter.classList.remove('live')
+    stopTimer()
+    resetMeter()
+  }
+
+  function unmuteCapture() {
+    if (!state.standby || !state.muted || !state.source) return
+    try {
+      state.source.connect(state.processor)
+    } catch (error) {
+      /* already connected */
+    }
+    state.muted = false
+    state.ring.length = 0
+    state.calibration = []
+  }
+
   function stopStandby() {
     if (!state.standby) return
     state.standby = false
     state.detecting = false
+    state.muted = false
+    state.source = null
     els.mic.classList.remove('active')
     els.meter.classList.remove('live')
     stopTimer()
@@ -201,15 +243,17 @@
         return a - b
       })
       const median = sorted[Math.floor(sorted.length / 2)] || 0.004
-      state.noiseFloor = Math.min(0.06, Math.max(0.004, median * 3))
+      state.noiseFloor = Math.min(0.03, Math.max(0.005, median * 2.2))
       if (state.peak < rms) state.peak = rms
+      els.level.textContent = `${rms.toFixed(3)}/${state.noiseFloor.toFixed(3)}`
       return
     }
 
     updateMeter(rms)
     if (state.peak < rms) state.peak = rms
+    els.level.textContent = `${rms.toFixed(3)}/${state.noiseFloor.toFixed(3)}`
 
-    if (state.speaking || state.busy) {
+    if (state.speaking || state.busy || state.muted) {
       state.ring.length = 0
       return
     }
@@ -218,7 +262,16 @@
     if (state.ring.length > 16) state.ring.shift()
 
     const now = Date.now()
+    if (!state.detecting && rms > state.noiseFloor * 0.7 && state.noiseFloor > 0.008) {
+      state.quietFrames = (state.quietFrames || 0) + 1
+      if (state.quietFrames > 120) {
+        state.noiseFloor = Math.max(0.005, state.noiseFloor * 0.85)
+        state.quietFrames = 0
+      }
+    }
+
     if (rms > state.noiseFloor) {
+      state.quietFrames = 0
       if (!state.detecting) {
         state.detecting = true
         state.buffer = state.ring.slice()
@@ -288,6 +341,7 @@
         config.readCode = Boolean(result.settings.readCode)
         config.progressNotes = Boolean(result.settings.progressNotes)
         config.language = result.settings.language || config.language
+        config.inputDevice = result.settings.inputDevice || ''
       }
     } catch (error) {
       /* silent */
@@ -438,9 +492,7 @@
     }
     if (state.recording || state.busy) return
     try {
-      state.stream = await navigator.mediaDevices.getUserMedia({
-        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      })
+      state.stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints() })
     } catch (error) {
       setStatus('Micro refusé', true)
       return
@@ -529,8 +581,7 @@
       resetMeter()
       if (state.silentMic) {
         state.silentMic = false
-        setStatus(`Aucun son détecté (niveau max ${state.peak.toFixed(3)}) — vérifie le micro`, true)
-        state.paused = true
+        setStatus(`Aucun son détecté (max ${state.peak.toFixed(3)}) — vérifie le micro`, true)
         return
       }
       setStatus(state.conversation ? 'Conversation · parlez' : 'Prêt')
@@ -544,8 +595,7 @@
 
   async function transcribeAudio(blob) {
     if (!state.speechDetected) {
-      setStatus(`Aucun son détecté (niveau max ${state.peak.toFixed(3)}) — vérifie le micro`, true)
-      state.paused = true
+      setStatus(`Aucun son détecté (max ${state.peak.toFixed(3)}) — vérifie le micro`, true)
       return
     }
     state.busy = true
@@ -567,13 +617,20 @@
         return
       }
       const mode = await deliverTranscript(text)
-      const suffix = mode === 'sent' ? ' · validée' : mode === 'inserted' ? ' · à relire' : ''
-      if (state.conversation && mode === 'sent') {
-        state.awaitingReply = true
-        setStatus(state.standby ? 'Veille · réponse en cours' : 'Conversation · réponse en cours')
-      } else {
-        setStatus(`Dictée · ${payload.latency_ms} ms${suffix}`)
+      const sessionTag = config.sessionId ? config.sessionId.slice(0, 8) : 'aucune'
+      if (mode === 'sent') {
+        if (state.conversation) {
+          state.awaitingReply = true
+          setStatus(`Veille · envoyé (${sessionTag}) · réponse en cours`)
+        } else {
+          setStatus(`Dictée · ${payload.latency_ms} ms · envoyée (${sessionTag})`)
+        }
+      } else if (mode === 'inserted') {
+        setStatus(`Dictée · ${payload.latency_ms} ms · à relire`)
         if (state.conversation) scheduleListen(800)
+      } else {
+        setStatus(`Envoi impossible (${mode}) — texte placé dans le champ`, true)
+        if (state.conversation) scheduleListen(2000)
       }
     } catch (error) {
       setStatus('Service vocal injoignable', true)
@@ -592,13 +649,13 @@
           body: JSON.stringify({ content: text }),
         })
         if (response.ok) return 'sent'
+        if (insertIntoComposer(text)) return `http${response.status}`
       } catch (error) {
-        /* fall back to the composer */
+        if (insertIntoComposer(text)) return 'reseau'
       }
     }
     if (insertIntoComposer(text)) return 'inserted'
-    setStatus('Champ de saisie introuvable', true)
-    return 'failed'
+    return 'echec'
   }
 
   function insertIntoComposer(text) {
@@ -654,6 +711,7 @@
   function stopPlayback() {
     state.playbackToken += 1
     state.queue = []
+    unmuteCapture()
     if (state.audio) {
       try {
         if (state.audio.stop) state.audio.stop()
@@ -679,6 +737,7 @@
   async function drainQueue() {
     if (state.speaking) return
     state.speaking = true
+    muteCapture()
     const token = state.playbackToken
     els.read.classList.add('active')
     while (state.queue.length > 0 && token === state.playbackToken) {
@@ -706,6 +765,7 @@
     if (token === state.playbackToken) {
       state.speaking = false
       els.read.classList.remove('active')
+      unmuteCapture()
       if (state.conversation && state.standby) {
         setStatus('Veille · parlez quand vous voulez')
       } else {
@@ -847,11 +907,11 @@
 
   async function pollProgress() {
     if (!config.progressNotes || !state.ttsEnabled) return
+    if (state.detecting || state.recording || state.busy) return
     try {
       const result = await rpc('voice.progress', { since: state.cursor })
       if (!result || !Array.isArray(result.lines)) return
       state.cursor = Number(result.cursor || state.cursor)
-      if (state.speaking || state.recording || state.busy) return
       result.lines.forEach(function (line) {
         enqueue(line, false)
       })
@@ -915,6 +975,7 @@
       void startStandby()
       return
     }
+    state.paused = false
     if (state.recording) void stopRecording(true)
     else void startRecording()
   })
@@ -991,6 +1052,7 @@
       standby: state.standby,
       detecting: state.detecting,
       speaking: state.speaking,
+      muted: state.muted,
       busy: state.busy,
       conversation: state.conversation,
       sttEnabled: state.sttEnabled,
@@ -1002,6 +1064,7 @@
     }
   }
 
+  state.paused = false
   applyToggles()
   if (state.conversation) scheduleListen(600)
   setInterval(pollSession, 800)

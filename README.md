@@ -10,7 +10,7 @@ Le principe reprend celui de Cursor : deux usages distincts, un bouton dans la z
 | **Dictée** | bouton micro (ou `Ctrl+Shift+Espace`) : la parole devient du texte, inséré dans le champ de saisie ou envoyé directement |
 | **Lecture** | la réponse est **écrite dans le chat** (Markdown intact) **et lue à voix haute en entier** par la voix française ; un mode « résumé parlé » reste disponible |
 | **Veille vocale** (priorité) | le micro reste ouvert : dès que vous parlez, la phrase est capturée, transcrite, envoyée, la réponse est lue, puis la veille reprend — sans clic |
-| **Pilotage** | trois interrupteurs persistants (dictée / lecture / conversation), panneau de contrôle avec état du moteur, démarrage/arrêt du service et tests |
+| **Pilotage** | trois interrupteurs persistants (dictée / veille / synthèse), mutuellement exclusifs à l'usage, panneau de contrôle avec état du moteur, démarrage/arrêt du service et tests |
 
 ## Architecture
 
@@ -75,11 +75,13 @@ La barre vocale apparaît au-dessus du champ de saisie, dans une session ouverte
   ~0,9 s de silence (réglable), ou un second appui arrête la capture. Pendant la prise de
   parole, la barre affiche une **forme d'onde en direct**, un **chronomètre** et le voyant
   rouge d'enregistrement (`docs/enregistrement-vocal.png`).
-- **Conversation** : pastille `Conversation` (active par défaut) → **veille vocale**. La barre
+- **Veille** : pastille `Veille` (active par défaut) → **veille vocale**, indépendante de la synthèse. La barre
   affiche « Veille · parlez quand vous voulez » ; dès qu'une parole est détectée (seuil calibré
   sur le bruit de fond, pré-roll de 340 ms pour ne pas couper la première syllabe), elle passe à
-  « Je vous écoute… », puis envoie la transcription et lit la réponse. Le micro est coupé pendant
-  la lecture (semi-duplex) pour éviter l'écho. Le bouton micro suspend/reprend la veille.
+  « Je vous écoute… », puis envoie la transcription et lit la réponse. **La capture et la lecture ne
+  se superposent jamais** : le processeur audio est déconnecté de la source pendant la synthèse
+  (micro réellement muet, pas seulement ignoré), puis reconnecté à la fin de la lecture. Le bouton
+  micro suspend/reprend la veille, la pastille `Veille` l'active ou la coupe.
 - **Piloter** : les pastilles `Dictée`, `Lecture` et `Conversation` activent ou coupent chaque
   module (état partagé, conservé entre sessions et redémarrages). Le panneau
   **Pilotage vocal** (icône curseurs dans l'en-tête de session) reprend les interrupteurs,

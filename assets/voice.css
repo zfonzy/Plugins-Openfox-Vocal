@@ -131,6 +131,14 @@ body {
   50% { opacity: 0.25; }
 }
 
+.level {
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--voice-muted);
+  min-width: 40px;
+  text-align: right;
+}
+
 .status {
   color: var(--voice-muted);
   font-size: 12px;

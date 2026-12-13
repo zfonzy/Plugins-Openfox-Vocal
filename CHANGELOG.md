@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.4.0
+
+### Ajouté
+
+- Interrupteurs explicites **Veille** et **Synthèse** (plus `Dictée`), chacun activable/désactivable
+  dans la barre et dans le panneau de pilotage.
+- **Exclusion mutuelle stricte** : pendant la synthèse, la source audio est déconnectée du
+  processeur (micro réellement muet), puis reconnectée à la fin ; la synthèse ne démarre jamais
+  pendant une prise de parole. Vérifié : 0 conflit sur 40 échantillons.
+- Sélecteur de **microphone** dans le panneau de pilotage (identifiant d'appareil conservé).
+- Indicateur `niveau/seuil` dans la barre pour diagnostiquer un micro faible ou muet.
+- Seuil de détection adaptatif (baisse automatique si le niveau reste proche du seuil).
+
+### Corrigé
+
+- La veille restait suspendue après une erreur micro (état `paused` collant).
+
 ## 1.3.0
 
 ### Modifié

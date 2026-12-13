@@ -17,11 +17,12 @@
       </button>
       <div class="meter" id="meter" aria-hidden="true"></div>
       <div class="timer" id="timer" hidden><i class="rec"></i><span id="timer-value">0:00</span></div>
+      <div class="level" id="level" title="Niveau micro / seuil de détection">0.000</div>
       <div class="status" id="status">Prêt</div>
       <div class="spacer"></div>
       <button id="toggle-stt" class="pill" aria-pressed="true" title="Activer/désactiver la dictée">Dictée</button>
       <button id="toggle-tts" class="pill" aria-pressed="true" title="Activer/désactiver la lecture">Lecture</button>
-      <button id="toggle-conv" class="pill" aria-pressed="false" title="Mode conversation continue">Conversation</button>
+      <button id="toggle-conv" class="pill" aria-pressed="false" title="Veille vocale : le micro écoute en continu">Veille</button>
       <button id="read" class="icon" title="Lire la dernière réponse" aria-label="Lire la dernière réponse">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M4 9v6h3l5 4V5L7 9H4z"></path>
