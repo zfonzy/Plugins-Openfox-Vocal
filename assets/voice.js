@@ -20,6 +20,7 @@
     ttsEnabled: params.get('tts') !== '0',
     conversation: params.get('conv') === '1',
     sensitivity: params.get('sens') || '1',
+    wakeWord: (params.get('wake') || '').toLowerCase(),
     inputDevice: params.get('mic') || '',
   }
 
@@ -390,6 +391,7 @@
         config.language = result.settings.language || config.language
         config.inputDevice = result.settings.inputDevice || ''
         config.sensitivity = String(result.settings.sensitivity || '1')
+        config.wakeWord = String(result.settings.wakeWord || '').toLowerCase()
       }
     } catch (error) {
       /* silent */
@@ -666,6 +668,7 @@
       }
       const mode = await deliverTranscript(text)
       const sessionTag = config.sessionId ? config.sessionId.slice(0, 8) : 'aucune'
+      if (mode === 'ignored') return
       if (mode === 'sent') {
         state.awaitingReply = true
         state.awaitingSince = Date.now()
@@ -687,7 +690,33 @@
     }
   }
 
+  function stripWakeWord(text) {
+    if (!config.wakeWord) return { accepted: true, text: text }
+    const normalized = text
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+    if (normalized.indexOf(config.wakeWord) < 0) {
+      return { accepted: false, text: text }
+    }
+    const pattern = new RegExp(`^\\s*(hey |ok |salut )?${config.wakeWord}[,\\s]*`, 'i')
+    return { accepted: true, text: text.replace(pattern, '').trim() || text }
+  }
+
   async function deliverTranscript(text) {
+    const gated = stripWakeWord(text)
+    if (!gated.accepted) {
+      trace(`ignoré: mot d'activation absent`)
+      setStatus(`Ignoré (dis « ${config.wakeWord} » d’abord) · ${text.slice(0, 40)}`)
+      state.awaitingReply = false
+      unmuteCapture()
+      if (state.conversation) scheduleListen(400)
+      return 'ignored'
+    }
+    text = gated.text
     state.lastSentText = text
     if (config.autoSend && config.sessionId) {
       try {

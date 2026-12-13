@@ -186,6 +186,7 @@ function buildFrameUrl(options) {
     hotkey: options.hotkey,
     mic: options.inputDevice || "",
     sens: String(options.sensitivity ?? 1),
+    wake: options.wakeWord || "",
     silence: String(options.silenceMs),
     maxseconds: String(options.maxSeconds),
     stt: options.sttEnabled === false ? "0" : "1",
@@ -211,6 +212,7 @@ var DEFAULT_SETTINGS = {
   hotkey: "ctrl+shift+space",
   inputDevice: "",
   sensitivity: 1,
+  wakeWord: "fox",
   silenceMs: 700,
   maxSeconds: 30
 };
@@ -244,6 +246,7 @@ function normalizeSettings(raw) {
     hotkey: typeof values.hotkey === "string" && values.hotkey.trim() ? values.hotkey.trim() : DEFAULT_SETTINGS.hotkey,
     inputDevice: typeof values.inputDevice === "string" ? values.inputDevice.trim() : "",
     sensitivity: clamp(Number(values.sensitivity ?? DEFAULT_SETTINGS.sensitivity), 0.5, 3),
+    wakeWord: typeof values.wakeWord === "string" ? values.wakeWord.trim() : DEFAULT_SETTINGS.wakeWord,
     silenceMs: clamp(Number(values.silenceMs ?? DEFAULT_SETTINGS.silenceMs), 300, 3e3),
     maxSeconds: clamp(Number(values.maxSeconds ?? DEFAULT_SETTINGS.maxSeconds), 5, 300)
   };
@@ -357,6 +360,16 @@ var settingsSchema = {
         fr: "1 = normal. Augmente (1,5\u20132,5) si le bruit ambiant ou une t\xE9l\xE9 d\xE9clenche le micro."
       },
       default: 1
+    },
+    {
+      key: "wakeWord",
+      type: "text",
+      label: { en: "Wake word", fr: "Mot d\u2019activation" },
+      description: {
+        en: "Only phrases containing this word are sent (e.g. \xAB Fox, \u2026 \xBB). Empty = send everything.",
+        fr: "Seules les phrases contenant ce mot sont envoy\xE9es (ex. \xAB Fox, \u2026 \xBB). Vide = tout envoyer."
+      },
+      default: "fox"
     },
     {
       key: "silenceMs",
@@ -534,6 +547,7 @@ function register(registry) {
         hotkey: settings.hotkey,
         inputDevice: settings.inputDevice,
         sensitivity: settings.sensitivity,
+        wakeWord: settings.wakeWord,
         silenceMs: settings.silenceMs,
         maxSeconds: settings.maxSeconds,
         sttEnabled: toggles.sttEnabled,
