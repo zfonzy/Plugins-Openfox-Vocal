@@ -17,6 +17,16 @@ var SIMPLE_TOOLS = {
   load_skill: "je charge une comp\xE9tence",
   ask_user: "je pose une question"
 };
+var PAST_FORMS = {
+  read_file: "lu",
+  write_file: "\xE9crit",
+  edit_file: "modifi\xE9",
+  apply_patch: "corrig\xE9",
+  run_command: "lanc\xE9 une commande",
+  web_search: "cherch\xE9 sur le web",
+  web_fetch: "consult\xE9 une page",
+  call_sub_agent: "d\xE9l\xE9gu\xE9 \xE0 un sous-agent"
+};
 function basename(path) {
   const parts = path.split("/");
   return parts[parts.length - 1] ?? path;
@@ -40,6 +50,15 @@ function describeToolCall(toolName, args = {}) {
     return simple;
   }
   return `j\u2019utilise ${normalized.replace(/_/g, " ")}`;
+}
+function describeToolCallPast(toolName, args = {}) {
+  const past = PAST_FORMS[toolName.trim()];
+  if (!past) return "";
+  const path = args.path ?? args.filePath ?? args.file ?? args.target;
+  if (typeof path === "string" && path.trim() && past !== "lanc\xE9 une commande") {
+    return `j\u2019ai ${past} ${basename(path.trim())}`;
+  }
+  return `j\u2019ai ${past}`;
 }
 function buildProgressLine(payloadData) {
   if (!payloadData) return null;
@@ -369,6 +388,7 @@ function summarizeForSpeech(content, maxLength = 320) {
 
 // src/index.ts
 var progressQueue = [];
+var recentActions = [];
 var progressCursor = 0;
 var lastHealthError = null;
 function currentSettings(registry) {
@@ -578,15 +598,30 @@ function register(registry) {
     if (!settings.progressNotes || !readToggles(store).ttsEnabled) return;
     const line = buildProgressLine(payload.data);
     if (line) pushProgress(line);
+    const toolName = typeof payload.data?.toolName === "string" ? payload.data.toolName : "";
+    if (toolName) {
+      const rawArgs = payload.data?.args ?? payload.data?.arguments ?? {};
+      const past = describeToolCallPast(toolName, typeof rawArgs === "string" ? {} : rawArgs);
+      if (past && !recentActions.includes(past)) {
+        recentActions.push(past);
+        while (recentActions.length > 4) recentActions.shift();
+      }
+    }
   });
   registry.registerHook("turn.completed", () => {
     const settings = currentSettings(registry);
     if (!settings.progressNotes || !readToggles(store).ttsEnabled) return;
-    pushProgress("termin\xE9");
+    if (recentActions.length > 0) {
+      pushProgress(`Termin\xE9 : ${recentActions.join(", ")}`);
+      recentActions.length = 0;
+    } else {
+      pushProgress("Termin\xE9, je te lis la r\xE9ponse");
+    }
   });
   registry.registerHook("session.created", () => {
     progressQueue.length = 0;
     progressCursor = 0;
+    recentActions.length = 0;
   });
   const transform = {
     id: "voice-spoken-summary",

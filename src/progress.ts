@@ -18,6 +18,17 @@ const SIMPLE_TOOLS: Record<string, string> = {
   ask_user: 'je pose une question',
 }
 
+const PAST_FORMS: Record<string, string> = {
+  read_file: 'lu',
+  write_file: 'écrit',
+  edit_file: 'modifié',
+  apply_patch: 'corrigé',
+  run_command: 'lancé une commande',
+  web_search: 'cherché sur le web',
+  web_fetch: 'consulté une page',
+  call_sub_agent: 'délégué à un sous-agent',
+}
+
 function basename(path: string): string {
   const parts = path.split('/')
   return parts[parts.length - 1] ?? path
@@ -42,6 +53,16 @@ export function describeToolCall(toolName: string, args: Record<string, unknown>
     return simple
   }
   return `j’utilise ${normalized.replace(/_/g, ' ')}`
+}
+
+export function describeToolCallPast(toolName: string, args: Record<string, unknown> = {}): string {
+  const past = PAST_FORMS[toolName.trim()]
+  if (!past) return ''
+  const path = args.path ?? args.filePath ?? args.file ?? args.target
+  if (typeof path === 'string' && path.trim() && past !== 'lancé une commande') {
+    return `j’ai ${past} ${basename(path.trim())}`
+  }
+  return `j’ai ${past}`
 }
 
 export function buildProgressLine(payloadData: Record<string, unknown> | undefined): string | null {

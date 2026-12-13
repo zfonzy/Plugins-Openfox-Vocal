@@ -742,7 +742,7 @@
     els.read.classList.add('active')
     while (state.queue.length > 0 && token === state.playbackToken) {
       const sentence = state.queue.shift()
-      setStatus('Lecture…')
+      setStatus(state.queue.length > 0 ? `Lecture… ${state.queue.length + 1} phrases` : 'Lecture…')
       try {
         const response = await fetch(`${config.service}/tts`, {
           method: 'POST',

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.0
+
+### Modifié
+
+- Fin de tour annoncée avec le **détail des actions réalisées** (« Terminé : j'ai modifié
+  index.ts, lancé une commande ») au lieu d'un simple « terminé ».
+- Lecture de la réponse entière confirmée dans la barre (« Lecture… 4 phrases »).
+
 ## 1.4.0
 
 ### Ajouté

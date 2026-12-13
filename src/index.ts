@@ -8,7 +8,7 @@ import type {
   PluginRegistry,
 } from 'openfox/plugin'
 
-import { buildProgressLine, progressPhrase } from './progress.js'
+import { buildProgressLine, describeToolCallPast, progressPhrase } from './progress.js'
 import {
   isLocalServiceUrl,
   readToggles,
@@ -29,6 +29,7 @@ interface ProgressEntry {
 }
 
 const progressQueue: ProgressEntry[] = []
+const recentActions: string[] = []
 let progressCursor = 0
 let lastHealthError: string | null = null
 
@@ -258,17 +259,32 @@ export function register(registry: PluginRegistry): void {
     if (!settings.progressNotes || !readToggles(store).ttsEnabled) return
     const line = buildProgressLine(payload.data)
     if (line) pushProgress(line)
+    const toolName = typeof payload.data?.toolName === 'string' ? payload.data.toolName : ''
+    if (toolName) {
+      const rawArgs = (payload.data?.args ?? payload.data?.arguments ?? {}) as Record<string, unknown>
+      const past = describeToolCallPast(toolName, typeof rawArgs === 'string' ? {} : rawArgs)
+      if (past && !recentActions.includes(past)) {
+        recentActions.push(past)
+        while (recentActions.length > 4) recentActions.shift()
+      }
+    }
   })
 
   registry.registerHook('turn.completed', () => {
     const settings = currentSettings(registry)
     if (!settings.progressNotes || !readToggles(store).ttsEnabled) return
-    pushProgress('terminé')
+    if (recentActions.length > 0) {
+      pushProgress(`Terminé : ${recentActions.join(', ')}`)
+      recentActions.length = 0
+    } else {
+      pushProgress('Terminé, je te lis la réponse')
+    }
   })
 
   registry.registerHook('session.created', () => {
     progressQueue.length = 0
     progressCursor = 0
+    recentActions.length = 0
   })
 
   const transform: PluginMessageTransform = {

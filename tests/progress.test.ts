@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildProgressLine, describeToolCall, progressPhrase } from '../src/progress.js'
+import { buildProgressLine, describeToolCall, describeToolCallPast, progressPhrase } from '../src/progress.js'
 
 describe('describeToolCall', () => {
   it('names the edited file', () => {
@@ -32,6 +32,14 @@ describe('buildProgressLine', () => {
   it('returns null without tool name', () => {
     expect(buildProgressLine({})).toBeNull()
     expect(buildProgressLine(undefined)).toBeNull()
+  })
+})
+
+describe('describeToolCallPast', () => {
+  it('describes completed actions in the past tense', () => {
+    expect(describeToolCallPast('edit_file', { path: 'src/app.ts' })).toBe('j’ai modifié app.ts')
+    expect(describeToolCallPast('run_command', { command: 'npm test' })).toBe('j’ai lancé une commande')
+    expect(describeToolCallPast('unknown_tool')).toBe('')
   })
 })
 

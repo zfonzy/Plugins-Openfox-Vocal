@@ -90,7 +90,8 @@ La barre vocale apparaît au-dessus du champ de saisie, dans une session ouverte
 - **Relire** : bouton haut-parleur → lit la dernière réponse de la session.
 - **Arrêter** : bouton carré → coupe la dictée et la lecture en cours.
 - **Progression** : pendant un tour avec outils, de courtes phrases sont annoncées
-  (« je modifie index.ts »).
+  (« je modifie index.ts »), et à la fin du tour la voix indique **ce qui a été fait**
+  (« Terminé : j'ai modifié index.ts, lancé une commande ») avant de lire la réponse entière.
 
 ### Réglages (Plugins → OpenFox Voice)
 
