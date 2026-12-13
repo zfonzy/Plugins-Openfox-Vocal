@@ -19,6 +19,7 @@
     svcRefresh: document.getElementById('svc-refresh'),
     svcLog: document.getElementById('svc-log'),
     mic: document.getElementById('set-mic'),
+    sens: document.getElementById('set-sens'),
     voice: document.getElementById('set-voice'),
     speed: document.getElementById('set-speed'),
     readMode: document.getElementById('set-readmode'),
@@ -110,6 +111,7 @@
         els.voice.value = result.settings.voice
         els.speed.value = String(result.settings.speed)
         els.readMode.value = result.settings.readMode
+        els.sens.value = String(result.settings.sensitivity || 1)
         void loadMicrophones(result.settings.inputDevice || '')
         els.autoSend.value = result.settings.autoSend ? '1' : '0'
       }
@@ -160,6 +162,7 @@
   async function saveSettings() {
     const values = {
       inputDevice: els.mic.value || '',
+      sensitivity: Number(els.sens.value) || 1,
       voice: els.voice.value.trim() || 'ff_siwis',
       speed: Number(els.speed.value) || 1,
       readMode: els.readMode.value,

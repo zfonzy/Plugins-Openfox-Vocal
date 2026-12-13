@@ -13,6 +13,7 @@ export interface VoiceSettings {
   progressNotes: boolean
   hotkey: string
   inputDevice: string
+  sensitivity: number
   silenceMs: number
   maxSeconds: number
 }
@@ -30,6 +31,7 @@ export const DEFAULT_SETTINGS: VoiceSettings = {
   progressNotes: true,
   hotkey: 'ctrl+shift+space',
   inputDevice: '',
+  sensitivity: 1,
   silenceMs: 900,
   maxSeconds: 60,
 }
@@ -72,6 +74,7 @@ export function normalizeSettings(raw: Record<string, unknown> | undefined): Voi
     hotkey:
       typeof values.hotkey === 'string' && values.hotkey.trim() ? values.hotkey.trim() : DEFAULT_SETTINGS.hotkey,
     inputDevice: typeof values.inputDevice === 'string' ? values.inputDevice.trim() : '',
+    sensitivity: clamp(Number(values.sensitivity ?? DEFAULT_SETTINGS.sensitivity), 0.5, 3),
     silenceMs: clamp(Number(values.silenceMs ?? DEFAULT_SETTINGS.silenceMs), 300, 3000),
     maxSeconds: clamp(Number(values.maxSeconds ?? DEFAULT_SETTINGS.maxSeconds), 5, 300),
   }
@@ -176,6 +179,16 @@ export const settingsSchema: PluginSettingsSchema = {
         fr: 'Laisser vide pour le micro par défaut du navigateur. Choisis un appareil dans le panneau de pilotage.',
       },
       default: '',
+    },
+    {
+      key: 'sensitivity',
+      type: 'number',
+      label: { en: 'Microphone sensitivity', fr: 'Sensibilité du micro' },
+      description: {
+        en: '1 = normal. Raise it (1.5–2.5) if ambient noise or a TV keeps triggering the microphone.',
+        fr: '1 = normal. Augmente (1,5–2,5) si le bruit ambiant ou une télé déclenche le micro.',
+      },
+      default: 1,
     },
     {
       key: 'silenceMs',
