@@ -29,6 +29,8 @@ interface ProgressEntry {
 }
 
 const progressQueue: ProgressEntry[] = []
+const replyQueue: ProgressEntry[] = []
+let replyCursor = 0
 const recentActions: string[] = []
 let progressCursor = 0
 let lastHealthError: string | null = null
@@ -80,6 +82,11 @@ export function register(registry: PluginRegistry): void {
     const toggles = writeToggle(store, target, value)
     logger.info('Voice toggle updated', { target, value })
     return toggles
+  })
+
+  registry.registerRpc('voice.replies', (params) => {
+    const since = Number(params.since ?? 0)
+    return { items: replyQueue.filter((entry) => entry.id > since), cursor: replyCursor }
   })
 
   registry.registerRpc('voice.recordSpoken', (params) => {
@@ -292,6 +299,20 @@ export function register(registry: PluginRegistry): void {
         while (recentActions.length > 4) recentActions.shift()
       }
     }
+  })
+
+  registry.registerHook('message.created', (payload: PluginHookPayload) => {
+    const data = payload.data ?? {}
+    const segments = Array.isArray(data.segments) ? (data.segments as Record<string, unknown>[]) : []
+    const text = segments
+      .filter((segment) => segment && segment.type === 'text' && typeof segment.content === 'string')
+      .map((segment) => String(segment.content))
+      .join('\n')
+      .trim()
+    if (!text) return
+    replyCursor += 1
+    replyQueue.push({ id: replyCursor, text, at: Date.now() })
+    while (replyQueue.length > 10) replyQueue.shift()
   })
 
   registry.registerHook('turn.completed', () => {

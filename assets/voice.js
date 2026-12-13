@@ -62,6 +62,9 @@
     ttsEnabled: true,
     conversation: false,
     awaitingReply: false,
+    replySince: null,
+    spokenDomId: null,
+    lastSentText: '',
     paused: false,
     conversationTimer: null,
     wave: [],
@@ -281,8 +284,8 @@
           return a - b
         })
         const median = sorted[Math.floor(sorted.length / 2)]
-        const target = Math.min(0.08, Math.max(0.005, median * 2.0))
-        state.noiseFloor = state.noiseFloor * 0.85 + target * 0.15
+        const target = Math.min(0.02, Math.max(0.005, median * 1.6))
+        state.noiseFloor = state.noiseFloor * 0.92 + target * 0.08
       }
     }
 
@@ -295,8 +298,8 @@
     }
 
     const sensitivity = Number(config.sensitivity) > 0 ? Number(config.sensitivity) : 1
-    const voiceThreshold = Math.max(state.noiseFloor * 1.6 * sensitivity, 0.006)
-    const silenceThreshold = Math.max(state.noiseFloor * 1.15 * sensitivity, state.speechPeak * 0.12)
+    const voiceThreshold = Math.max(state.noiseFloor * 1.25 * sensitivity, 0.005)
+    const silenceThreshold = Math.max(state.noiseFloor * 1.05 * sensitivity, state.speechPeak * 0.08)
 
     if (rms > voiceThreshold) {
       state.quietFrames = 0
@@ -342,7 +345,7 @@
     state.buffer = []
     state.ring = []
     resetMeter()
-    if (chunks.length < 3 || (state.speechFrames || 0) < 6) {
+    if (chunks.length < 2 || (state.speechFrames || 0) < 3) {
       trace(`ignoré: trop court (${state.speechFrames || 0} trames)`)
       state.speechFrames = 0
       setStatus('Parlez quand vous voulez')
@@ -685,6 +688,7 @@
   }
 
   async function deliverTranscript(text) {
+    state.lastSentText = text
     if (config.autoSend && config.sessionId) {
       try {
         const response = await api(`/api/sessions/${config.sessionId}/message`, {
@@ -940,6 +944,94 @@
     }, 120000)
   }
 
+  function parentDocument() {
+    try {
+      if (window.parent && window.parent.document) return window.parent.document
+    } catch (error) {
+      /* keep own document */
+    }
+    return document
+  }
+
+  function lastAssistantFromDom() {
+    const doc = parentDocument()
+    const nodes = Array.from(doc.querySelectorAll('[data-message-id]'))
+    for (let index = nodes.length - 1; index >= 0; index -= 1) {
+      const node = nodes[index]
+      const id = node.getAttribute('data-message-id') || ''
+      if (!id) continue
+      const clone = node.cloneNode(true)
+      clone.querySelectorAll('pre, code, button, svg, [data-tool-call]').forEach(function (child) {
+        child.remove()
+      })
+      const text = (clone.innerText || '').replace(/\s+/g, ' ').trim()
+      if (text.length < 8) continue
+      if (text.indexOf('system-reminder') >= 0) continue
+      if (/^(Builder|Plan|Build) ·/.test(text)) continue
+      if (state.lastSentText && text.slice(0, 24) === state.lastSentText.slice(0, 24)) continue
+      return { id: id, text: text }
+    }
+    return null
+  }
+
+  async function pollDomReplies() {
+    if (!config.readReplies || !state.ttsEnabled) return
+    if (state.speaking || state.busy) return
+    if (state.detecting) {
+      finishUtterance()
+      return
+    }
+    const found = lastAssistantFromDom()
+    if (!found) return
+    if (state.spokenDomId === null) {
+      state.spokenDomId = found.id
+      return
+    }
+    if (state.spokenDomId === found.id) return
+    state.spokenDomId = found.id
+    state.awaitingReply = false
+    if (state.replyTimer) clearTimeout(state.replyTimer)
+    setStatus('Réponse écrite · voix dans un instant')
+    await new Promise(function (resolve) {
+      setTimeout(resolve, 1200)
+    })
+    await speakReply(found.text)
+  }
+
+  async function pollReplies() {
+    try {
+      const result = await rpc('voice.replies', { since: state.replySince === null ? 0 : state.replySince })
+      if (!result || !Array.isArray(result.items)) return
+      if (state.replySince === null) {
+        state.replySince = Number(result.cursor || 0)
+        return
+      }
+      state.replySince = Number(result.cursor || state.replySince)
+      if (result.items.length === 0) return
+      if (!config.readReplies || !state.ttsEnabled) return
+      if (state.speaking || state.busy) return
+      if (state.detecting) {
+        finishUtterance()
+        return
+      }
+      for (const item of result.items) {
+        const text = String(item.text || '')
+        if (!text.trim()) continue
+        if (state.lastSentText && text.trim() === state.lastSentText.trim()) continue
+        state.awaitingReply = false
+        if (state.replyTimer) clearTimeout(state.replyTimer)
+        setStatus('Réponse écrite · voix dans un instant')
+        await new Promise(function (resolve) {
+          setTimeout(resolve, 1200)
+        })
+        await speakReply(text)
+        break
+      }
+    } catch (error) {
+      /* silent */
+    }
+  }
+
   async function pollSession() {
     if (!config.sessionId) return
     try {
@@ -1165,6 +1257,10 @@
   applyToggles()
   if (state.conversation) scheduleListen(600)
   setInterval(pollSession, 500)
+  setInterval(pollReplies, 700)
+  setInterval(pollDomReplies, 900)
+  void pollReplies()
+  void pollDomReplies()
   setInterval(pollProgress, 1500)
   setInterval(pollState, 4000)
   setInterval(function () {
