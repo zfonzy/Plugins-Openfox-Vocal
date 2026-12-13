@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.11.0
+
+### Corrigé (critique)
+
+- **Aucune réponse n'était lue** : l'API de session renvoie `messages: []`, donc la détection des
+  réponses échouait toujours. La barre lit maintenant le dernier message assistant **directement
+  dans le DOM** de la page (texte rendu, blocs de code retirés), ce qui est indépendant de l'API.
+- **Fin de phrase trop stricte** : seuils assouplis (voix `×1,25`, silence `×1,05`, plancher 0,005),
+  apprentissage du bruit ambiant limité à 0,02, énoncés courts acceptés dès 3 trames.
+- La lecture ne bloque plus quand le micro entend du bruit : l'énoncé en cours est clôturé puis la
+  réponse est lue.
+
 ## 1.10.0
 
 ### Ajouté
