@@ -908,6 +908,8 @@
       const spoken = (payload.spoken || '').trim()
       if (!spoken) return
       setStatus(`Lecture · ${spoken.length} caractères`)
+      els.status.title = spoken
+      void rpc('voice.recordSpoken', { text: spoken })
       enqueue(spoken, true)
     } catch (error) {
       setStatus('Synthèse indisponible', true)

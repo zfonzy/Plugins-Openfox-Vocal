@@ -25,6 +25,10 @@
     autoSend: document.getElementById('set-autosend'),
     save: document.getElementById('save'),
     saveState: document.getElementById('save-state'),
+    spokenMeta: document.getElementById('spoken-meta'),
+    spokenText: document.getElementById('spoken-text'),
+    spokenReplay: document.getElementById('spoken-replay'),
+    spokenRefresh: document.getElementById('spoken-refresh'),
     testTts: document.getElementById('test-tts'),
     testStt: document.getElementById('test-stt'),
     testOut: document.getElementById('test-out'),
@@ -192,6 +196,42 @@
       if (selected) els.mic.value = selected
     } catch (error) {
       /* enumeration requires permission */
+    }
+  }
+
+  async function loadSpoken() {
+    try {
+      const result = await rpc('voice.lastSpoken')
+      const text = (result && result.text) || ''
+      if (!text) {
+        els.spokenText.textContent = 'Aucune lecture pour l’instant.'
+        els.spokenMeta.textContent = '—'
+        return
+      }
+      els.spokenText.textContent = text
+      const when = result.at ? new Date(result.at).toLocaleTimeString('fr-FR') : ''
+      els.spokenMeta.textContent = `${text.length} caractères${when ? ' · ' + when : ''}`
+      els.spokenReplay.disabled = false
+    } catch (error) {
+      els.spokenText.textContent = 'Indisponible.'
+    }
+  }
+
+  async function replaySpoken() {
+    const text = els.spokenText.textContent || ''
+    if (!text || text === 'Aucune lecture pour l’instant.') return
+    try {
+      const response = await fetch(`${serviceUrl()}/tts`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ text, format: 'plain', voice: els.voice.value.trim() || undefined }),
+      })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const blob = await response.blob()
+      const audio = new Audio(URL.createObjectURL(blob))
+      await audio.play().catch(function () {})
+    } catch (error) {
+      els.testOut.textContent = `Relecture impossible : ${error.message || error}`
     }
   }
 
@@ -371,6 +411,12 @@
   els.mic.addEventListener('change', function () {
     void saveSettings()
   })
+  els.spokenRefresh.addEventListener('click', function () {
+    void loadSpoken()
+  })
+  els.spokenReplay.addEventListener('click', function () {
+    void replaySpoken()
+  })
   els.testTts.addEventListener('click', function () {
     void testVoice()
   })
@@ -379,6 +425,10 @@
   })
 
   void refresh()
+  void loadSpoken()
+  setInterval(function () {
+    void loadSpoken()
+  }, 8000)
   setInterval(function () {
     void refresh()
   }, 5000)

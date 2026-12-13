@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.0
+
+### Ajouté
+
+- **Aperçu de la lecture** : le texte exact prononcé est enregistré (`voice.recordSpoken` /
+  `voice.lastSpoken`) et affiché dans le panneau de pilotage, avec bouton de relecture.
+- Infobulle du statut contenant le texte lu.
+
 ## 1.7.0
 
 ### Corrigé (critique)

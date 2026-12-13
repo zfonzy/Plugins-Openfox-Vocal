@@ -433,6 +433,21 @@ function register(registry) {
     logger.info("Voice toggle updated", { target, value });
     return toggles;
   });
+  registry.registerRpc("voice.recordSpoken", (params) => {
+    const text = typeof params.text === "string" ? params.text.slice(0, 4e3) : "";
+    if (!text) return { ok: false };
+    store.set("lastSpoken.text", text);
+    store.set("lastSpoken.at", Date.now());
+    return { ok: true, chars: text.length };
+  });
+  registry.registerRpc("voice.lastSpoken", () => {
+    const text = store.get("lastSpoken.text");
+    const at = store.get("lastSpoken.at");
+    return {
+      text: typeof text === "string" ? text : "",
+      at: typeof at === "number" ? at : 0
+    };
+  });
   registry.registerRpc("voice.service", async (params) => {
     const settings = currentSettings(registry);
     if (!isLocalServiceUrl(settings.serviceUrl)) {

@@ -81,6 +81,8 @@ for (const method of [
   'voice.state',
   'voice.setToggle',
   'voice.service',
+  'voice.recordSpoken',
+  'voice.lastSpoken',
 ]) {
   assert.ok(registrations.rpc.has(method), `rpc ${method} registered`)
 }
@@ -156,5 +158,10 @@ assert.ok(frameDisabled.content.url.includes('stt=1'), 'frame keeps dictation en
 
 const localService = await registrations.rpc.get('voice.service')({ action: 'status' }, {})
 assert.equal(typeof localService.ok, 'boolean', 'service action returns a status')
+
+const record = await registrations.rpc.get('voice.recordSpoken')({ text: 'Bonjour à l’oral.' }, {})
+assert.equal(record.ok, true)
+const last = await registrations.rpc.get('voice.lastSpoken')({}, {})
+assert.equal(last.text, 'Bonjour à l’oral.', 'spoken text is kept for preview')
 
 console.log('plugin verification OK')

@@ -88,6 +88,9 @@ La barre vocale apparaît au-dessus du champ de saisie, dans une session ouverte
   l'état du moteur (GPU, modèle, voix), les boutons **Démarrer / Redémarrer / Arrêter** du
   service `systemd`, les réglages rapides et deux tests (voix, dictée).
 - **Relire** : bouton haut-parleur → lit la dernière réponse de la session.
+- **Aperçu** : le texte exact qui sera lu est mémorisé et affiché dans **Pilotage vocal →
+  Dernière lecture** (avec bouton « Relire ce texte »), et le texte complet est aussi disponible
+  en infobulle sur le statut de la barre.
 - **Arrêter** : bouton carré → coupe la dictée et la lecture en cours.
 - **Progression** : pendant un tour avec outils, de courtes phrases sont annoncées
   (« je modifie index.ts »), et à la fin du tour la voix indique **ce qui a été fait**
