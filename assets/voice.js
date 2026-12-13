@@ -324,7 +324,7 @@
       finishUtterance()
       return
     }
-    if (silentFor > config.silenceMs * 2.5) {
+    if (silentFor > config.silenceMs * 1.6) {
       trace(`fin: silence long ${silentFor} ms`)
       finishUtterance()
       return
@@ -664,12 +664,11 @@
       const mode = await deliverTranscript(text)
       const sessionTag = config.sessionId ? config.sessionId.slice(0, 8) : 'aucune'
       if (mode === 'sent') {
-        if (state.conversation) {
-          state.awaitingReply = true
-          setStatus(`Envoyé · réponse en cours`)
-        } else {
-          setStatus(`Envoyé en ${payload.latency_ms} ms`)
-        }
+        state.awaitingReply = true
+        state.awaitingSince = Date.now()
+        muteCapture()
+        setStatus(`Envoyé · j’attends la réponse`)
+        scheduleReplyWatchdog()
       } else if (mode === 'inserted') {
         setStatus(`Texte placé dans le champ · ${payload.latency_ms} ms`)
         if (state.conversation) scheduleListen(800)
@@ -930,6 +929,17 @@
     }
   }
 
+  function scheduleReplyWatchdog() {
+    if (state.replyTimer) clearTimeout(state.replyTimer)
+    state.replyTimer = setTimeout(function () {
+      if (!state.awaitingReply) return
+      state.awaitingReply = false
+      unmuteCapture()
+      setStatus('Pas de réponse — je réécoute')
+      if (state.conversation) scheduleListen(800)
+    }, 120000)
+  }
+
   async function pollSession() {
     if (!config.sessionId) return
     try {
@@ -978,8 +988,9 @@
       state.lastAssistantId = last.id
       state.spoken = { id: last.id, length: content.length }
       state.awaitingReply = false
+      if (state.replyTimer) clearTimeout(state.replyTimer)
       if (config.readReplies && state.ttsEnabled) {
-        setStatus('Réponse affichée · voix dans un instant')
+        setStatus('Réponse écrite · voix dans un instant')
         await new Promise(function (resolve) {
           setTimeout(resolve, 1500)
         })
@@ -1153,7 +1164,7 @@
   state.paused = false
   applyToggles()
   if (state.conversation) scheduleListen(600)
-  setInterval(pollSession, 800)
+  setInterval(pollSession, 500)
   setInterval(pollProgress, 1500)
   setInterval(pollState, 4000)
   setInterval(function () {
