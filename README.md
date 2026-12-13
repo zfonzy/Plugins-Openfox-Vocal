@@ -9,6 +9,7 @@ Le principe reprend celui de Cursor : deux usages distincts, un bouton dans la z
 | --- | --- |
 | **Dictée** | bouton micro (ou `Ctrl+Shift+Espace`) : la parole devient du texte, inséré dans le champ de saisie ou envoyé directement |
 | **Lecture** | la réponse de l'assistant est lue par une voix française ; par défaut c'est un **résumé parlé** écrit par le modèle, le Markdown affiché restant intégral |
+| **Pilotage** | deux interrupteurs persistants (dictée / lecture), panneau de contrôle avec état du moteur, démarrage/arrêt du service et tests |
 
 ## Architecture
 
@@ -70,7 +71,14 @@ La barre vocale apparaît au-dessus du champ de saisie, dans une session ouverte
 ## Utilisation
 
 - **Dicter** : clic sur le micro ou `Ctrl+Shift+Espace`. La VAD coupe automatiquement après
-  ~0,9 s de silence (réglable), ou un second appui arrête la capture.
+  ~0,9 s de silence (réglable), ou un second appui arrête la capture. Pendant la prise de
+  parole, la barre affiche une **forme d'onde en direct**, un **chronomètre** et le voyant
+  rouge d'enregistrement (`docs/enregistrement-vocal.png`).
+- **Piloter** : les pastilles `Dictée` et `Lecture` de la barre activent ou coupent chaque
+  module (état partagé, conservé entre sessions et redémarrages). Le panneau
+  **Pilotage vocal** (icône curseurs dans l'en-tête de session) reprend les interrupteurs,
+  l'état du moteur (GPU, modèle, voix), les boutons **Démarrer / Redémarrer / Arrêter** du
+  service `systemd`, les réglages rapides et deux tests (voix, dictée).
 - **Relire** : bouton haut-parleur → lit la dernière réponse de la session.
 - **Arrêter** : bouton carré → coupe la dictée et la lecture en cours.
 - **Progression** : pendant un tour avec outils, de courtes phrases sont annoncées
@@ -93,6 +101,11 @@ La barre vocale apparaît au-dessus du champ de saisie, dans une session ouverte
 | `silenceMs` | `900` | silence avant arrêt automatique |
 | `maxSeconds` | `60` | durée maximale d'un enregistrement |
 
+Les interrupteurs **Dictée** / **Lecture** ne sont pas des réglages du schéma : ils sont stockés
+côté plugin (`voice.setToggle`) et exposés par `voice.state`, afin d'être partagés par tous les
+onglets et persistants. La synthèse coupée supprime aussi les annonces de progression et
+l'instruction de résumé parlé ; la dictée coupée désactive le micro et le raccourci.
+
 ## API du service
 
 | Route | Description |
@@ -102,6 +115,9 @@ La barre vocale apparaît au-dessus du champ de saisie, dans une session ouverte
 | `POST /stt` | multipart `audio` + `?language=fr` → `{text, latency_ms, rtf}` |
 | `POST /tts` | `{text, voice, speed, format: "markdown"\|"plain", options}` → WAV 24 kHz |
 | `POST /render` | aperçu du texte parlé (sans synthèse) |
+
+RPC du plugin : `voice.state`, `voice.setToggle`, `voice.service`, `voice.status`,
+`voice.settings`, `voice.progress`, `voice.preview`, `voice.frame`.
 
 Le rendu Markdown → parole conserve tout le contenu : titres, listes (connecteurs
 « premièrement… »), citations, tableaux (annonce des colonnes), liens (annoncés sans URL),
@@ -145,6 +161,7 @@ cd service && PYTHONPATH=. .venv/bin/python scripts/smoke_test.py
 | Erreur cuDNN/cuBLAS au démarrage | `VIRTUAL_ENV=service/.venv uv pip install -r` relancé, ou `LD_LIBRARY_PATH` vers les wheels `nvidia-*` |
 | Voix française absente | `espeak-ng` manquant |
 | UI servie sous un sous-chemin | ajuster `assetBase` dans les réglages du plugin |
+| Boutons Démarrer/Arrêter sans effet | le service doit être local (`127.0.0.1`) et l'unité `openfox-voice.service` installée |
 
 ## Structure
 

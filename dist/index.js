@@ -63,6 +63,57 @@ function progressPhrase(line) {
   return cleaned.endsWith(".") ? cleaned : `${cleaned}.`;
 }
 
+// src/control.ts
+import { execFile } from "child_process";
+var DEFAULT_TOGGLES = {
+  sttEnabled: true,
+  ttsEnabled: true
+};
+var STT_KEY = "toggles.sttEnabled";
+var TTS_KEY = "toggles.ttsEnabled";
+function readToggles(store) {
+  const stt = store.get(STT_KEY);
+  const tts = store.get(TTS_KEY);
+  return {
+    sttEnabled: stt === void 0 || stt === null ? DEFAULT_TOGGLES.sttEnabled : stt === true || stt === "true",
+    ttsEnabled: tts === void 0 || tts === null ? DEFAULT_TOGGLES.ttsEnabled : tts === true || tts === "true"
+  };
+}
+function writeToggle(store, target, value) {
+  if (target === "stt") store.set(STT_KEY, value);
+  else store.set(TTS_KEY, value);
+  return readToggles(store);
+}
+var UNIT = "openfox-voice.service";
+function isLocalServiceUrl(serviceUrl) {
+  try {
+    const url = new URL(serviceUrl);
+    return ["127.0.0.1", "localhost", "::1", "0.0.0.0"].includes(url.hostname);
+  } catch {
+    return false;
+  }
+}
+function runServiceAction(action, unit = UNIT, timeoutMs = 2e4) {
+  if (!["status", "start", "stop", "restart"].includes(action)) {
+    return Promise.resolve({ ok: false, output: `action inconnue: ${action}` });
+  }
+  return new Promise((resolve) => {
+    execFile(
+      "systemctl",
+      ["--user", action, unit, "--no-pager", "--quiet"],
+      { timeout: timeoutMs },
+      (error, stdout, stderr) => {
+        const output = `${stdout ?? ""}${stderr ?? ""}`.trim();
+        if (error) {
+          resolve({ ok: false, output: output || error.message });
+          return;
+        }
+        resolve({ ok: true, output });
+      }
+    );
+  });
+}
+
 // src/service.ts
 async function fetchHealth(baseUrl, timeoutMs = 4e3) {
   const controller = new AbortController();
@@ -105,7 +156,9 @@ function buildFrameUrl(options) {
     progress: options.progressNotes ? "1" : "0",
     hotkey: options.hotkey,
     silence: String(options.silenceMs),
-    maxseconds: String(options.maxSeconds)
+    maxseconds: String(options.maxSeconds),
+    stt: options.sttEnabled === false ? "0" : "1",
+    tts: options.ttsEnabled === false ? "0" : "1"
   });
   const base = options.assetBase.replace(/\/+$/, "");
   return `${base}/assets/voice.html?${params.toString()}`;
@@ -310,11 +363,39 @@ function pushProgress(text) {
 }
 function register(registry) {
   const logger = registry.context.logger;
+  const store = registry.context.storage;
   registry.registerSettings(settingsSchema);
   registry.registerAsset("assets/voice.html");
   registry.registerAsset("assets/voice.js");
   registry.registerAsset("assets/voice.css");
+  registry.registerAsset("assets/control.html");
+  registry.registerAsset("assets/control.js");
+  registry.registerAsset("assets/control.css");
   registry.registerRpc("voice.settings", () => currentSettings(registry));
+  registry.registerRpc("voice.state", async () => {
+    const settings = currentSettings(registry);
+    const toggles = readToggles(store);
+    const health = await fetchHealth(settings.serviceUrl);
+    return { ...toggles, settings, health };
+  });
+  registry.registerRpc("voice.setToggle", (params) => {
+    const target = params.target === "tts" ? "tts" : "stt";
+    const current = readToggles(store);
+    const flip = params.value === "toggle";
+    const requested = params.value !== false && params.value !== "false";
+    const value = flip ? !(target === "tts" ? current.ttsEnabled : current.sttEnabled) : requested;
+    const toggles = writeToggle(store, target, value);
+    logger.info("Voice toggle updated", { target, value });
+    return toggles;
+  });
+  registry.registerRpc("voice.service", async (params) => {
+    const settings = currentSettings(registry);
+    if (!isLocalServiceUrl(settings.serviceUrl)) {
+      return { ok: false, output: "service non local : action refus\xE9e" };
+    }
+    const action = String(params.action ?? "status");
+    return runServiceAction(action);
+  });
   registry.registerRpc("voice.status", async () => {
     const settings = currentSettings(registry);
     const health = await fetchHealth(settings.serviceUrl);
@@ -351,6 +432,7 @@ function register(registry) {
       };
       return { content: node2 };
     }
+    const toggles = readToggles(store);
     const node = {
       type: "iframe",
       url: buildFrameUrl({
@@ -361,13 +443,15 @@ function register(registry) {
         voice: settings.voice,
         speed: settings.speed,
         autoSend: settings.autoSend,
-        readReplies: settings.readReplies,
+        readReplies: settings.readReplies && toggles.ttsEnabled,
         readMode: settings.readMode,
         readCode: settings.readCode,
-        progressNotes: settings.progressNotes,
+        progressNotes: settings.progressNotes && toggles.ttsEnabled,
         hotkey: settings.hotkey,
         silenceMs: settings.silenceMs,
-        maxSeconds: settings.maxSeconds
+        maxSeconds: settings.maxSeconds,
+        sttEnabled: toggles.sttEnabled,
+        ttsEnabled: toggles.ttsEnabled
       }),
       height: 40,
       width: "100%"
@@ -395,6 +479,22 @@ function register(registry) {
     variant: "ghost",
     tooltip: { en: "Voice settings", fr: "R\xE9glages de la voix" },
     onActivate: { kind: "openSettings", tab: "plugin:openfox-voice:voice" }
+  });
+  registry.registerUiAction({
+    id: "voice-control",
+    slot: "session.header.actions",
+    label: { en: "Voice control", fr: "Pilotage vocal" },
+    icon: "sliders",
+    variant: "ghost",
+    tooltip: { en: "Voice control panel", fr: "Panneau de pilotage vocal" },
+    onActivate: { kind: "openPanel", panelId: "voice-control" }
+  });
+  registry.registerUiPanel({
+    id: "voice-control",
+    title: { en: "Voice control", fr: "Pilotage vocal" },
+    size: "md",
+    kind: "iframe",
+    url: `${currentSettings(registry).assetBase}/assets/control.html`
   });
   registry.registerSettingsTab({
     id: "voice",
@@ -448,13 +548,13 @@ function register(registry) {
   });
   registry.registerHook("tool.completed", (payload) => {
     const settings = currentSettings(registry);
-    if (!settings.progressNotes) return;
+    if (!settings.progressNotes || !readToggles(store).ttsEnabled) return;
     const line = buildProgressLine(payload.data);
     if (line) pushProgress(line);
   });
   registry.registerHook("turn.completed", () => {
     const settings = currentSettings(registry);
-    if (!settings.progressNotes) return;
+    if (!settings.progressNotes || !readToggles(store).ttsEnabled) return;
     pushProgress("termin\xE9");
   });
   registry.registerHook("session.created", () => {
@@ -466,7 +566,7 @@ function register(registry) {
     priority: 40,
     transform(messages, context) {
       const settings = currentSettings(registry);
-      if (!settings.readReplies || settings.readMode !== "summary") {
+      if (!settings.readReplies || settings.readMode !== "summary" || !readToggles(store).ttsEnabled) {
         return { messages };
       }
       const alreadyPresent = context.systemPrompt.includes("<!-- say:");

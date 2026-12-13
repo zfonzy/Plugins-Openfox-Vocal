@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.1.0
+
+### Ajouté
+
+- Module de pilotage : interrupteurs persistants **Dictée** / **Lecture** dans la barre vocale
+  et dans un panneau dédié (icône curseurs dans l'en-tête de session).
+- Panneau de contrôle : état du moteur (GPU, modèle, voix), démarrage / redémarrage / arrêt du
+  service `systemd --user`, réglages rapides (voix, vitesse, mode de lecture, envoi direct) et
+  tests « Tester la voix » / « Tester la dictée ».
+- Affichage de l'enregistrement : forme d'onde en direct (24 barres), chronomètre et voyant rouge.
+- RPC `voice.state`, `voice.setToggle` (bascule atomique côté serveur), `voice.service`.
+- La synthèse coupée désactive aussi les annonces de progression et l'instruction de résumé parlé.
+
+### Corrigé
+
+- Le premier message assistant d'une session n'est plus ignoré lors de la lecture.
+- Basculements rapides des interrupteurs sans état obsolète.
+
 ## 1.0.0
 
 ### Ajouté

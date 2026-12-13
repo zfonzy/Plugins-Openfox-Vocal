@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="control.css" />
+    <title>OpenFox Voice — Pilotage</title>
+  </head>
+  <body>
+    <header class="head">
+      <div>
+        <h1>Pilotage vocal</h1>
+        <p class="sub">Reconnaissance et synthèse locales, sur GPU</p>
+      </div>
+      <span id="badge" class="badge">…</span>
+    </header>
+
+    <section class="card">
+      <h2>Modules</h2>
+      <div class="switch-row">
+        <div class="switch-text">
+          <strong>Reconnaissance vocale</strong>
+          <span>Micro → texte dans le champ de saisie</span>
+        </div>
+        <button id="toggle-stt" class="switch" role="switch" aria-checked="true"><span></span></button>
+      </div>
+      <div class="switch-row">
+        <div class="switch-text">
+          <strong>Synthèse vocale</strong>
+          <span>Les réponses sont lues à voix haute</span>
+        </div>
+        <button id="toggle-tts" class="switch" role="switch" aria-checked="true"><span></span></button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Moteur</h2>
+      <dl class="kv">
+        <dt>Service</dt>
+        <dd id="svc-state">…</dd>
+        <dt>GPU</dt>
+        <dd id="svc-gpu">…</dd>
+        <dt>Dictée</dt>
+        <dd id="svc-stt">…</dd>
+        <dt>Voix</dt>
+        <dd id="svc-tts">…</dd>
+      </dl>
+      <div class="actions">
+        <button id="svc-start" class="btn">Démarrer</button>
+        <button id="svc-restart" class="btn">Redémarrer</button>
+        <button id="svc-stop" class="btn danger">Arrêter</button>
+        <button id="svc-refresh" class="btn ghost">Rafraîchir</button>
+      </div>
+      <pre id="svc-log" class="log" hidden></pre>
+    </section>
+
+    <section class="card">
+      <h2>Réglages rapides</h2>
+      <div class="grid">
+        <label>
+          Voix
+          <input id="set-voice" type="text" />
+        </label>
+        <label>
+          Vitesse
+          <input id="set-speed" type="number" min="0.5" max="2" step="0.05" />
+        </label>
+        <label>
+          Lecture
+          <select id="set-readmode">
+            <option value="summary">Résumé parlé</option>
+            <option value="full">Réponse intégrale</option>
+          </select>
+        </label>
+        <label>
+          Dictée
+          <select id="set-autosend">
+            <option value="0">Insérer pour relecture</option>
+            <option value="1">Envoyer directement</option>
+          </select>
+        </label>
+      </div>
+      <div class="actions">
+        <button id="save" class="btn primary">Enregistrer</button>
+        <span id="save-state" class="hint"></span>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Test</h2>
+      <div class="actions">
+        <button id="test-tts" class="btn">Tester la voix</button>
+        <button id="test-stt" class="btn">Tester la dictée</button>
+      </div>
+      <p id="test-out" class="hint">—</p>
+    </section>
+
+    <script src="control.js"></script>
+  </body>
+</html>

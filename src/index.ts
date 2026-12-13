@@ -9,6 +9,7 @@ import type {
 } from 'openfox/plugin'
 
 import { buildProgressLine, progressPhrase } from './progress.js'
+import { isLocalServiceUrl, readToggles, runServiceAction, writeToggle, type ServiceAction } from './control.js'
 import { buildFrameUrl, fetchHealth } from './service.js'
 import { DEFAULT_SETTINGS, normalizeSettings, settingsSchema, type VoiceSettings } from './settings.js'
 import { SPOKEN_SUMMARY_INSTRUCTION, summarizeForSpeech } from './spoken.js'
@@ -41,13 +42,44 @@ function pushProgress(text: string): void {
 
 export function register(registry: PluginRegistry): void {
   const logger = registry.context.logger
+  const store = registry.context.storage
 
   registry.registerSettings(settingsSchema)
   registry.registerAsset('assets/voice.html')
   registry.registerAsset('assets/voice.js')
   registry.registerAsset('assets/voice.css')
+  registry.registerAsset('assets/control.html')
+  registry.registerAsset('assets/control.js')
+  registry.registerAsset('assets/control.css')
 
   registry.registerRpc('voice.settings', () => currentSettings(registry))
+
+  registry.registerRpc('voice.state', async () => {
+    const settings = currentSettings(registry)
+    const toggles = readToggles(store)
+    const health = await fetchHealth(settings.serviceUrl)
+    return { ...toggles, settings, health }
+  })
+
+  registry.registerRpc('voice.setToggle', (params) => {
+    const target = params.target === 'tts' ? 'tts' : 'stt'
+    const current = readToggles(store)
+    const flip = params.value === 'toggle'
+    const requested = params.value !== false && params.value !== 'false'
+    const value = flip ? !(target === 'tts' ? current.ttsEnabled : current.sttEnabled) : requested
+    const toggles = writeToggle(store, target, value)
+    logger.info('Voice toggle updated', { target, value })
+    return toggles
+  })
+
+  registry.registerRpc('voice.service', async (params) => {
+    const settings = currentSettings(registry)
+    if (!isLocalServiceUrl(settings.serviceUrl)) {
+      return { ok: false, output: 'service non local : action refusée' }
+    }
+    const action = String(params.action ?? 'status') as ServiceAction
+    return runServiceAction(action)
+  })
 
   registry.registerRpc('voice.status', async () => {
     const settings = currentSettings(registry)
@@ -90,6 +122,7 @@ export function register(registry: PluginRegistry): void {
       }
       return { content: node }
     }
+    const toggles = readToggles(store)
     const node: DeclarativeNode = {
       type: 'iframe',
       url: buildFrameUrl({
@@ -100,13 +133,15 @@ export function register(registry: PluginRegistry): void {
         voice: settings.voice,
         speed: settings.speed,
         autoSend: settings.autoSend,
-        readReplies: settings.readReplies,
+        readReplies: settings.readReplies && toggles.ttsEnabled,
         readMode: settings.readMode,
         readCode: settings.readCode,
-        progressNotes: settings.progressNotes,
+        progressNotes: settings.progressNotes && toggles.ttsEnabled,
         hotkey: settings.hotkey,
         silenceMs: settings.silenceMs,
         maxSeconds: settings.maxSeconds,
+        sttEnabled: toggles.sttEnabled,
+        ttsEnabled: toggles.ttsEnabled,
       }),
       height: 40,
       width: '100%',
@@ -136,6 +171,24 @@ export function register(registry: PluginRegistry): void {
     variant: 'ghost',
     tooltip: { en: 'Voice settings', fr: 'Réglages de la voix' },
     onActivate: { kind: 'openSettings', tab: 'plugin:openfox-voice:voice' },
+  })
+
+  registry.registerUiAction({
+    id: 'voice-control',
+    slot: 'session.header.actions',
+    label: { en: 'Voice control', fr: 'Pilotage vocal' },
+    icon: 'sliders',
+    variant: 'ghost',
+    tooltip: { en: 'Voice control panel', fr: 'Panneau de pilotage vocal' },
+    onActivate: { kind: 'openPanel', panelId: 'voice-control' },
+  })
+
+  registry.registerUiPanel({
+    id: 'voice-control',
+    title: { en: 'Voice control', fr: 'Pilotage vocal' },
+    size: 'md',
+    kind: 'iframe',
+    url: `${currentSettings(registry).assetBase}/assets/control.html`,
   })
 
   registry.registerSettingsTab({
@@ -191,14 +244,14 @@ export function register(registry: PluginRegistry): void {
 
   registry.registerHook('tool.completed', (payload: PluginHookPayload) => {
     const settings = currentSettings(registry)
-    if (!settings.progressNotes) return
+    if (!settings.progressNotes || !readToggles(store).ttsEnabled) return
     const line = buildProgressLine(payload.data)
     if (line) pushProgress(line)
   })
 
   registry.registerHook('turn.completed', () => {
     const settings = currentSettings(registry)
-    if (!settings.progressNotes) return
+    if (!settings.progressNotes || !readToggles(store).ttsEnabled) return
     pushProgress('terminé')
   })
 
@@ -215,7 +268,7 @@ export function register(registry: PluginRegistry): void {
       context: PluginMessageTransformContext,
     ): PluginMessageTransformResult {
       const settings = currentSettings(registry)
-      if (!settings.readReplies || settings.readMode !== 'summary') {
+      if (!settings.readReplies || settings.readMode !== 'summary' || !readToggles(store).ttsEnabled) {
         return { messages }
       }
       const alreadyPresent = context.systemPrompt.includes('<!-- say:')

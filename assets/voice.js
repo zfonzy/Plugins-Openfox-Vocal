@@ -16,6 +16,8 @@
     hotkey: params.get('hotkey') || 'ctrl+shift+space',
     silenceMs: Number(params.get('silence') || '900') || 900,
     maxSeconds: Number(params.get('maxseconds') || '60') || 60,
+    sttEnabled: params.get('stt') !== '0',
+    ttsEnabled: params.get('tts') !== '0',
   }
 
   const TOKEN = window.localStorage.getItem('openfox_token') || ''
@@ -26,9 +28,13 @@
     bar: document.getElementById('bar'),
     mic: document.getElementById('mic'),
     meter: document.getElementById('meter'),
+    timer: document.getElementById('timer'),
+    timerValue: document.getElementById('timer-value'),
     status: document.getElementById('status'),
     read: document.getElementById('read'),
     stop: document.getElementById('stop'),
+    toggleStt: document.getElementById('toggle-stt'),
+    toggleTts: document.getElementById('toggle-tts'),
   }
 
   const state = {
@@ -49,6 +55,56 @@
     queue: [],
     playbackToken: 0,
     primed: false,
+    sttEnabled: true,
+    ttsEnabled: true,
+    wave: [],
+    timerHandle: null,
+  }
+
+  const WAVE_BARS = 24
+  state.wave = new Array(WAVE_BARS).fill(0)
+  els.meter.innerHTML = new Array(WAVE_BARS).fill('<span></span>').join('')
+
+  state.sttEnabled = config.sttEnabled
+  state.ttsEnabled = config.ttsEnabled
+
+  function applyToggles() {
+    els.toggleStt.setAttribute('aria-pressed', String(state.sttEnabled))
+    els.toggleTts.setAttribute('aria-pressed', String(state.ttsEnabled))
+    els.mic.disabled = !state.sttEnabled
+    els.mic.title = state.sttEnabled ? 'Dicter (Ctrl+Shift+Espace)' : 'Dictée désactivée'
+    els.read.disabled = !state.ttsEnabled
+    if (!state.sttEnabled && state.recording) void stopRecording(false)
+    if (!state.ttsEnabled && (state.speaking || state.queue.length > 0)) stopPlayback()
+  }
+
+  function setToggles(sttEnabled, ttsEnabled) {
+    if (sttEnabled === state.sttEnabled && ttsEnabled === state.ttsEnabled) return
+    state.sttEnabled = sttEnabled
+    state.ttsEnabled = ttsEnabled
+    applyToggles()
+  }
+
+  async function toggleModule(target) {
+    try {
+      const result = await rpc('voice.setToggle', { target: target, value: 'toggle' })
+      setToggles(result.sttEnabled, result.ttsEnabled)
+      setStatus(target === 'stt'
+        ? (result.sttEnabled ? 'Dictée activée' : 'Dictée désactivée')
+        : (result.ttsEnabled ? 'Lecture activée' : 'Lecture désactivée'))
+    } catch (error) {
+      setStatus('Basculement impossible', true)
+    }
+  }
+
+  async function pollState() {
+    try {
+      const result = await rpc('voice.state')
+      if (!result) return
+      setToggles(result.sttEnabled, result.ttsEnabled)
+    } catch (error) {
+      /* silent */
+    }
   }
 
   function setStatus(text, isError) {
@@ -80,19 +136,38 @@
   }
 
   function updateMeter(level) {
+    state.wave.push(Math.min(1, level * 7))
+    while (state.wave.length > WAVE_BARS) state.wave.shift()
     const bars = els.meter.querySelectorAll('span')
-    const heights = [6, 10, 16, 12, 8]
-    bars.forEach(function (bar, index) {
-      const height = Math.max(4, Math.round(heights[index] * Math.min(1, level * 6)))
-      bar.style.height = height + 'px'
-    })
+    for (let index = 0; index < bars.length; index += 1) {
+      const value = state.wave[index] || 0
+      bars[index].style.height = Math.max(2, Math.round(2 + value * 20)) + 'px'
+    }
   }
 
   function resetMeter() {
     els.meter.classList.remove('live')
+    state.wave = new Array(WAVE_BARS).fill(0)
     els.meter.querySelectorAll('span').forEach(function (bar) {
-      bar.style.height = '4px'
+      bar.style.height = '2px'
     })
+  }
+
+  function startTimer() {
+    const startedAt = Date.now()
+    els.timer.hidden = false
+    els.timerValue.textContent = '0:00'
+    if (state.timerHandle) clearInterval(state.timerHandle)
+    state.timerHandle = setInterval(function () {
+      const elapsed = Math.floor((Date.now() - startedAt) / 1000)
+      els.timerValue.textContent = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}`
+    }, 200)
+  }
+
+  function stopTimer() {
+    if (state.timerHandle) clearInterval(state.timerHandle)
+    state.timerHandle = null
+    els.timer.hidden = true
   }
 
   function downsample(buffer, sourceRate) {
@@ -164,6 +239,10 @@
   }
 
   async function startRecording() {
+    if (!state.sttEnabled) {
+      setStatus('Dictée désactivée')
+      return
+    }
     if (state.recording || state.busy) return
     try {
       state.stream = await navigator.mediaDevices.getUserMedia({
@@ -184,7 +263,8 @@
     state.recording = true
     els.mic.classList.add('active')
     els.meter.classList.add('live')
-    setStatus('J’écoute…')
+    startTimer()
+    setStatus('Enregistrement…')
 
     state.processor.onaudioprocess = function (event) {
       const input = event.inputBuffer.getChannelData(0)
@@ -219,6 +299,7 @@
     state.recording = false
     els.mic.classList.remove('active')
     els.meter.classList.remove('live')
+    stopTimer()
     try {
       state.processor.disconnect()
       state.stream.getTracks().forEach(function (track) {
@@ -467,14 +548,14 @@
       if (!last) return
       if (last.id === state.lastAssistantId) return
       state.lastAssistantId = last.id
-      if (config.readReplies) await speakReply(last.content)
+      if (config.readReplies && state.ttsEnabled) await speakReply(last.content)
     } catch (error) {
       /* silent polling failure */
     }
   }
 
   async function pollProgress() {
-    if (!config.progressNotes) return
+    if (!config.progressNotes || !state.ttsEnabled) return
     try {
       const result = await rpc('voice.progress', { since: state.cursor })
       if (!result || !Array.isArray(result.lines)) return
@@ -489,7 +570,7 @@
   }
 
   function readLastReply() {
-    if (!config.sessionId) return
+    if (!config.sessionId || !state.ttsEnabled) return
     api(`/api/sessions/${config.sessionId}`)
       .then(function (response) {
         return response.ok ? response.json() : null
@@ -545,10 +626,18 @@
     readLastReply()
   })
 
+  els.toggleStt.addEventListener('click', function () {
+    void toggleModule('stt')
+  })
+
+  els.toggleTts.addEventListener('click', function () {
+    void toggleModule('tts')
+  })
+
   try {
     const target = window.parent && window.parent.document ? window.parent.document : document
     target.addEventListener('keydown', function (event) {
-      if (!matchesHotkey(event)) return
+      if (!matchesHotkey(event) || !state.sttEnabled) return
       event.preventDefault()
       if (state.recording) void stopRecording(true)
       else void startRecording()
@@ -574,7 +663,9 @@
       setStatus('Service vocal hors ligne', true)
     })
 
+  applyToggles()
   setInterval(pollSession, 1200)
   setInterval(pollProgress, 1500)
+  setInterval(pollState, 4000)
   void pollSession()
 })()

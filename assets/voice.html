@@ -15,9 +15,12 @@
           <path d="M12 18v3" fill="none" stroke-width="2" stroke-linecap="round"></path>
         </svg>
       </button>
-      <div class="meter" id="meter"><span></span><span></span><span></span><span></span><span></span></div>
+      <div class="meter" id="meter" aria-hidden="true"></div>
+      <div class="timer" id="timer" hidden><i class="rec"></i><span id="timer-value">0:00</span></div>
       <div class="status" id="status">Prêt</div>
       <div class="spacer"></div>
+      <button id="toggle-stt" class="pill" aria-pressed="true" title="Activer/désactiver la dictée">Dictée</button>
+      <button id="toggle-tts" class="pill" aria-pressed="true" title="Activer/désactiver la lecture">Lecture</button>
       <button id="read" class="icon" title="Lire la dernière réponse" aria-label="Lire la dernière réponse">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M4 9v6h3l5 4V5L7 9H4z"></path>
