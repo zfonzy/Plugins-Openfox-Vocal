@@ -6,4 +6,3 @@ __pycache__/
 .venv/
 *.log
 service/openfox_voice_service.egg-info/
-dist/
