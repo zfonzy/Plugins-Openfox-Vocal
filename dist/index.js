@@ -440,6 +440,11 @@ function register(registry) {
     store.set("lastSpoken.at", Date.now());
     return { ok: true, chars: text.length };
   });
+  registry.registerRpc("voice.heartbeat", () => {
+    store.set("heartbeat.at", Date.now());
+    store.set("heartbeat.version", registry.context.version);
+    return { ok: true };
+  });
   registry.registerRpc("voice.lastSpoken", () => {
     const text = store.get("lastSpoken.text");
     const at = store.get("lastSpoken.at");

@@ -1149,5 +1149,9 @@
   setInterval(pollSession, 800)
   setInterval(pollProgress, 1500)
   setInterval(pollState, 4000)
+  setInterval(function () {
+    void rpc('voice.heartbeat', {}).catch(function () {})
+  }, 5000)
+  void rpc('voice.heartbeat', {}).catch(function () {})
   void pollSession()
 })()
