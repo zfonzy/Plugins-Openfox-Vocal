@@ -31,6 +31,7 @@ body {
 .bar {
   display: flex;
   align-items: center;
+  overflow: hidden;
   gap: 6px;
   height: 100%;
   box-sizing: border-box;
@@ -41,10 +42,11 @@ body {
 }
 
 .spacer {
-  flex: 1;
+  display: none;
 }
 
 .icon {
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -86,6 +88,7 @@ body {
 }
 
 .meter {
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: flex-end;
   gap: 1px;
@@ -140,12 +143,13 @@ body {
 }
 
 .status {
+  flex: 1 1 auto;
+  min-width: 0;
   color: var(--voice-muted);
   font-size: 12px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 40vw;
 }
 
 .status.error {
@@ -204,4 +208,20 @@ body {
 .icon svg.off {
   width: 15px;
   height: 15px;
+}
+
+
+#speaker {
+  margin-left: auto;
+}
+
+#mic[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--voice-accent) 35%, transparent);
+}
+
+@media (max-width: 560px) {
+  .meter,
+  .level {
+    display: none;
+  }
 }
