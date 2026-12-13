@@ -32,8 +32,8 @@ export const DEFAULT_SETTINGS: VoiceSettings = {
   hotkey: 'ctrl+shift+space',
   inputDevice: '',
   sensitivity: 1,
-  silenceMs: 900,
-  maxSeconds: 60,
+  silenceMs: 700,
+  maxSeconds: 30,
 }
 
 const clamp = (value: number, min: number, max: number): number =>
