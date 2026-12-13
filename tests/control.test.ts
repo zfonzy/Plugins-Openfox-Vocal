@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
-import { DEFAULT_TOGGLES, describeToggles, isLocalServiceUrl, readToggles, writeToggle } from '../src/control.js'
+import {
+  DEFAULT_TOGGLES,
+  describeToggles,
+  isLocalServiceUrl,
+  readToggles,
+  toggleValue,
+  writeToggle,
+} from '../src/control.js'
 
 function memoryStore(initial: Record<string, unknown> = {}) {
   const data = new Map<string, unknown>(Object.entries(initial))
@@ -22,6 +29,7 @@ describe('readToggles', () => {
     expect(readToggles(memoryStore({ 'toggles.sttEnabled': false, 'toggles.ttsEnabled': 'true' }))).toEqual({
       sttEnabled: false,
       ttsEnabled: true,
+      conversation: true,
     })
   })
 })
@@ -30,9 +38,20 @@ describe('writeToggle', () => {
   it('persists the requested module only', () => {
     const store = memoryStore()
     const toggles = writeToggle(store, 'tts', false)
-    expect(toggles).toEqual({ sttEnabled: true, ttsEnabled: false })
+    expect(toggles).toEqual({ sttEnabled: true, ttsEnabled: false, conversation: true })
     expect(store.data.get('toggles.ttsEnabled')).toBe(false)
     expect(store.data.get('toggles.sttEnabled')).toBeUndefined()
+  })
+})
+
+describe('conversation toggle', () => {
+  it('is on by default and persists independently', () => {
+    const store = memoryStore()
+    expect(readToggles(store).conversation).toBe(true)
+    const toggles = writeToggle(store, 'conversation', false)
+    expect(toggles).toEqual({ sttEnabled: true, ttsEnabled: true, conversation: false })
+    expect(toggleValue(toggles, 'conversation')).toBe(false)
+    expect(store.data.get('toggles.conversation')).toBe(false)
   })
 })
 
@@ -50,6 +69,8 @@ describe('isLocalServiceUrl', () => {
 
 describe('describeToggles', () => {
   it('summarizes the state in French', () => {
-    expect(describeToggles({ sttEnabled: true, ttsEnabled: false })).toBe('dictée active, lecture coupée')
+    expect(describeToggles({ sttEnabled: true, ttsEnabled: false, conversation: true })).toBe(
+      'dictée active, lecture coupée, conversation active',
+    )
   })
 })

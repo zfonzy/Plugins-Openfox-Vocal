@@ -9,7 +9,15 @@ import type {
 } from 'openfox/plugin'
 
 import { buildProgressLine, progressPhrase } from './progress.js'
-import { isLocalServiceUrl, readToggles, runServiceAction, writeToggle, type ServiceAction } from './control.js'
+import {
+  isLocalServiceUrl,
+  readToggles,
+  runServiceAction,
+  toggleValue,
+  writeToggle,
+  type ServiceAction,
+  type ToggleTarget,
+} from './control.js'
 import { buildFrameUrl, fetchHealth } from './service.js'
 import { DEFAULT_SETTINGS, normalizeSettings, settingsSchema, type VoiceSettings } from './settings.js'
 import { SPOKEN_SUMMARY_INSTRUCTION, summarizeForSpeech } from './spoken.js'
@@ -62,11 +70,12 @@ export function register(registry: PluginRegistry): void {
   })
 
   registry.registerRpc('voice.setToggle', (params) => {
-    const target = params.target === 'tts' ? 'tts' : 'stt'
+    const raw = String(params.target ?? 'stt')
+    const target: ToggleTarget = raw === 'tts' || raw === 'conversation' ? raw : 'stt'
     const current = readToggles(store)
     const flip = params.value === 'toggle'
     const requested = params.value !== false && params.value !== 'false'
-    const value = flip ? !(target === 'tts' ? current.ttsEnabled : current.sttEnabled) : requested
+    const value = flip ? !toggleValue(current, target) : requested
     const toggles = writeToggle(store, target, value)
     logger.info('Voice toggle updated', { target, value })
     return toggles
@@ -142,6 +151,7 @@ export function register(registry: PluginRegistry): void {
         maxSeconds: settings.maxSeconds,
         sttEnabled: toggles.sttEnabled,
         ttsEnabled: toggles.ttsEnabled,
+        conversation: toggles.conversation,
       }),
       height: 40,
       width: '100%',
@@ -160,7 +170,7 @@ export function register(registry: PluginRegistry): void {
       text: { en: 'Voice ready', fr: 'Voix prête' },
       muted: true,
     },
-    contentSource: { kind: 'rpc', method: 'voice.frame', refreshMs: 20000 },
+    contentSource: { kind: 'rpc', method: 'voice.frame' },
   })
 
   registry.registerUiAction({

@@ -67,22 +67,32 @@ function progressPhrase(line) {
 import { execFile } from "child_process";
 var DEFAULT_TOGGLES = {
   sttEnabled: true,
-  ttsEnabled: true
+  ttsEnabled: true,
+  conversation: true
 };
 var STT_KEY = "toggles.sttEnabled";
 var TTS_KEY = "toggles.ttsEnabled";
+var CONVERSATION_KEY = "toggles.conversation";
 function readToggles(store) {
   const stt = store.get(STT_KEY);
   const tts = store.get(TTS_KEY);
+  const conversation = store.get(CONVERSATION_KEY);
   return {
     sttEnabled: stt === void 0 || stt === null ? DEFAULT_TOGGLES.sttEnabled : stt === true || stt === "true",
-    ttsEnabled: tts === void 0 || tts === null ? DEFAULT_TOGGLES.ttsEnabled : tts === true || tts === "true"
+    ttsEnabled: tts === void 0 || tts === null ? DEFAULT_TOGGLES.ttsEnabled : tts === true || tts === "true",
+    conversation: conversation === void 0 || conversation === null ? DEFAULT_TOGGLES.conversation : conversation === true || conversation === "true"
   };
 }
 function writeToggle(store, target, value) {
   if (target === "stt") store.set(STT_KEY, value);
-  else store.set(TTS_KEY, value);
+  else if (target === "tts") store.set(TTS_KEY, value);
+  else store.set(CONVERSATION_KEY, value);
   return readToggles(store);
+}
+function toggleValue(toggles, target) {
+  if (target === "stt") return toggles.sttEnabled;
+  if (target === "tts") return toggles.ttsEnabled;
+  return toggles.conversation;
 }
 var UNIT = "openfox-voice.service";
 function isLocalServiceUrl(serviceUrl) {
@@ -158,7 +168,8 @@ function buildFrameUrl(options) {
     silence: String(options.silenceMs),
     maxseconds: String(options.maxSeconds),
     stt: options.sttEnabled === false ? "0" : "1",
-    tts: options.ttsEnabled === false ? "0" : "1"
+    tts: options.ttsEnabled === false ? "0" : "1",
+    conv: options.conversation ? "1" : "0"
   });
   const base = options.assetBase.replace(/\/+$/, "");
   return `${base}/assets/voice.html?${params.toString()}`;
@@ -171,7 +182,7 @@ var DEFAULT_SETTINGS = {
   language: "fr",
   voice: "ff_siwis",
   speed: 1,
-  autoSend: false,
+  autoSend: true,
   readReplies: true,
   readMode: "summary",
   readCode: false,
@@ -202,7 +213,7 @@ function normalizeSettings(raw) {
     language: typeof values.language === "string" && values.language.trim() ? values.language.trim() : "fr",
     voice: typeof values.voice === "string" && values.voice.trim() ? values.voice.trim() : "ff_siwis",
     speed: clamp(Number(values.speed ?? DEFAULT_SETTINGS.speed), 0.5, 2),
-    autoSend: values.autoSend === true || values.autoSend === "true",
+    autoSend: values.autoSend === void 0 ? DEFAULT_SETTINGS.autoSend : values.autoSend === true || values.autoSend === "true",
     readReplies: values.readReplies === void 0 ? true : values.readReplies === true || values.readReplies === "true",
     readMode,
     readCode: values.readCode === true || values.readCode === "true",
@@ -253,12 +264,12 @@ var settingsSchema = {
     {
       key: "autoSend",
       type: "boolean",
-      label: { en: "Send transcript automatically", fr: "Envoyer la dict\xE9e automatiquement" },
+      label: { en: "Automatic validation", fr: "Validation automatique" },
       description: {
-        en: "Off: the transcript is inserted in the composer for review.",
-        fr: "D\xE9sactiv\xE9 : la transcription est ins\xE9r\xE9e dans la zone de saisie pour relecture."
+        en: "On: the transcript is sent as soon as you stop speaking. Off: it is inserted in the composer for review.",
+        fr: "Activ\xE9 : la dict\xE9e est envoy\xE9e d\xE8s la fin de la parole. D\xE9sactiv\xE9 : elle est ins\xE9r\xE9e dans le champ pour relecture."
       },
-      default: false
+      default: true
     },
     {
       key: "readReplies",
@@ -379,11 +390,12 @@ function register(registry) {
     return { ...toggles, settings, health };
   });
   registry.registerRpc("voice.setToggle", (params) => {
-    const target = params.target === "tts" ? "tts" : "stt";
+    const raw = String(params.target ?? "stt");
+    const target = raw === "tts" || raw === "conversation" ? raw : "stt";
     const current = readToggles(store);
     const flip = params.value === "toggle";
     const requested = params.value !== false && params.value !== "false";
-    const value = flip ? !(target === "tts" ? current.ttsEnabled : current.sttEnabled) : requested;
+    const value = flip ? !toggleValue(current, target) : requested;
     const toggles = writeToggle(store, target, value);
     logger.info("Voice toggle updated", { target, value });
     return toggles;
@@ -451,7 +463,8 @@ function register(registry) {
         silenceMs: settings.silenceMs,
         maxSeconds: settings.maxSeconds,
         sttEnabled: toggles.sttEnabled,
-        ttsEnabled: toggles.ttsEnabled
+        ttsEnabled: toggles.ttsEnabled,
+        conversation: toggles.conversation
       }),
       height: 40,
       width: "100%"
@@ -469,7 +482,7 @@ function register(registry) {
       text: { en: "Voice ready", fr: "Voix pr\xEAte" },
       muted: true
     },
-    contentSource: { kind: "rpc", method: "voice.frame", refreshMs: 2e4 }
+    contentSource: { kind: "rpc", method: "voice.frame" }
   });
   registry.registerUiAction({
     id: "voice-settings",

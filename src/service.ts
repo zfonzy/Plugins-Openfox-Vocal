@@ -56,6 +56,7 @@ export function buildFrameUrl(options: {
   maxSeconds: number
   sttEnabled?: boolean
   ttsEnabled?: boolean
+  conversation?: boolean
 }): string {
   const params = new URLSearchParams({
     session: options.sessionId,
@@ -73,6 +74,7 @@ export function buildFrameUrl(options: {
     maxseconds: String(options.maxSeconds),
     stt: options.sttEnabled === false ? '0' : '1',
     tts: options.ttsEnabled === false ? '0' : '1',
+    conv: options.conversation ? '1' : '0',
   })
   const base = options.assetBase.replace(/\/+$/, '')
   return `${base}/assets/voice.html?${params.toString()}`

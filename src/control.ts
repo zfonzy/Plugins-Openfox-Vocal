@@ -3,15 +3,18 @@ import { execFile } from 'node:child_process'
 export interface VoiceToggles {
   sttEnabled: boolean
   ttsEnabled: boolean
+  conversation: boolean
 }
 
 export const DEFAULT_TOGGLES: VoiceToggles = {
   sttEnabled: true,
   ttsEnabled: true,
+  conversation: true,
 }
 
 const STT_KEY = 'toggles.sttEnabled'
 const TTS_KEY = 'toggles.ttsEnabled'
+const CONVERSATION_KEY = 'toggles.conversation'
 
 export interface ToggleStore {
   get(key: string): unknown
@@ -21,16 +24,30 @@ export interface ToggleStore {
 export function readToggles(store: ToggleStore): VoiceToggles {
   const stt = store.get(STT_KEY)
   const tts = store.get(TTS_KEY)
+  const conversation = store.get(CONVERSATION_KEY)
   return {
     sttEnabled: stt === undefined || stt === null ? DEFAULT_TOGGLES.sttEnabled : stt === true || stt === 'true',
     ttsEnabled: tts === undefined || tts === null ? DEFAULT_TOGGLES.ttsEnabled : tts === true || tts === 'true',
+    conversation:
+      conversation === undefined || conversation === null
+        ? DEFAULT_TOGGLES.conversation
+        : conversation === true || conversation === 'true',
   }
 }
 
-export function writeToggle(store: ToggleStore, target: 'stt' | 'tts', value: boolean): VoiceToggles {
+export type ToggleTarget = 'stt' | 'tts' | 'conversation'
+
+export function writeToggle(store: ToggleStore, target: ToggleTarget, value: boolean): VoiceToggles {
   if (target === 'stt') store.set(STT_KEY, value)
-  else store.set(TTS_KEY, value)
+  else if (target === 'tts') store.set(TTS_KEY, value)
+  else store.set(CONVERSATION_KEY, value)
   return readToggles(store)
+}
+
+export function toggleValue(toggles: VoiceToggles, target: ToggleTarget): boolean {
+  if (target === 'stt') return toggles.sttEnabled
+  if (target === 'tts') return toggles.ttsEnabled
+  return toggles.conversation
 }
 
 export type ServiceAction = 'status' | 'start' | 'stop' | 'restart'
@@ -70,5 +87,6 @@ export function runServiceAction(action: ServiceAction, unit = UNIT, timeoutMs =
 export function describeToggles(toggles: VoiceToggles): string {
   const stt = toggles.sttEnabled ? 'dictée active' : 'dictée coupée'
   const tts = toggles.ttsEnabled ? 'lecture active' : 'lecture coupée'
-  return `${stt}, ${tts}`
+  const conversation = toggles.conversation ? 'conversation active' : 'conversation coupée'
+  return `${stt}, ${tts}, ${conversation}`
 }

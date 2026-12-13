@@ -31,6 +31,13 @@
         </div>
         <button id="toggle-tts" class="switch" role="switch" aria-checked="true"><span></span></button>
       </div>
+      <div class="switch-row">
+        <div class="switch-text">
+          <strong>Conversation continue</strong>
+          <span>Parler → réponse lue → réécoute automatique, sans reclic</span>
+        </div>
+        <button id="toggle-conv" class="switch" role="switch" aria-checked="false"><span></span></button>
+      </div>
     </section>
 
     <section class="card">
@@ -73,10 +80,10 @@
           </select>
         </label>
         <label>
-          Dictée
+          Validation
           <select id="set-autosend">
-            <option value="0">Insérer pour relecture</option>
-            <option value="1">Envoyer directement</option>
+            <option value="1">Automatique (envoi direct)</option>
+            <option value="0">Relire avant envoi</option>
           </select>
         </label>
       </div>

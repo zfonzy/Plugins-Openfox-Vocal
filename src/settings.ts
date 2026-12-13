@@ -22,7 +22,7 @@ export const DEFAULT_SETTINGS: VoiceSettings = {
   language: 'fr',
   voice: 'ff_siwis',
   speed: 1,
-  autoSend: false,
+  autoSend: true,
   readReplies: true,
   readMode: 'summary',
   readCode: false,
@@ -61,7 +61,8 @@ export function normalizeSettings(raw: Record<string, unknown> | undefined): Voi
       typeof values.language === 'string' && values.language.trim() ? values.language.trim() : 'fr',
     voice: typeof values.voice === 'string' && values.voice.trim() ? values.voice.trim() : 'ff_siwis',
     speed: clamp(Number(values.speed ?? DEFAULT_SETTINGS.speed), 0.5, 2),
-    autoSend: values.autoSend === true || values.autoSend === 'true',
+    autoSend:
+      values.autoSend === undefined ? DEFAULT_SETTINGS.autoSend : values.autoSend === true || values.autoSend === 'true',
     readReplies: values.readReplies === undefined ? true : values.readReplies === true || values.readReplies === 'true',
     readMode,
     readCode: values.readCode === true || values.readCode === 'true',
@@ -114,12 +115,12 @@ export const settingsSchema: PluginSettingsSchema = {
     {
       key: 'autoSend',
       type: 'boolean',
-      label: { en: 'Send transcript automatically', fr: 'Envoyer la dictée automatiquement' },
+      label: { en: 'Automatic validation', fr: 'Validation automatique' },
       description: {
-        en: 'Off: the transcript is inserted in the composer for review.',
-        fr: 'Désactivé : la transcription est insérée dans la zone de saisie pour relecture.',
+        en: 'On: the transcript is sent as soon as you stop speaking. Off: it is inserted in the composer for review.',
+        fr: 'Activé : la dictée est envoyée dès la fin de la parole. Désactivé : elle est insérée dans le champ pour relecture.',
       },
-      default: false,
+      default: true,
     },
     {
       key: 'readReplies',

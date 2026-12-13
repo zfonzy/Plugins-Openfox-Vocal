@@ -9,7 +9,8 @@ Le principe reprend celui de Cursor : deux usages distincts, un bouton dans la z
 | --- | --- |
 | **Dictée** | bouton micro (ou `Ctrl+Shift+Espace`) : la parole devient du texte, inséré dans le champ de saisie ou envoyé directement |
 | **Lecture** | la réponse de l'assistant est lue par une voix française ; par défaut c'est un **résumé parlé** écrit par le modèle, le Markdown affiché restant intégral |
-| **Pilotage** | deux interrupteurs persistants (dictée / lecture), panneau de contrôle avec état du moteur, démarrage/arrêt du service et tests |
+| **Veille vocale** | le micro reste ouvert : dès que vous parlez, la phrase est capturée, transcrite, envoyée, la réponse est lue, puis la veille reprend — sans clic |
+| **Pilotage** | trois interrupteurs persistants (dictée / lecture / conversation), panneau de contrôle avec état du moteur, démarrage/arrêt du service et tests |
 
 ## Architecture
 
@@ -74,7 +75,12 @@ La barre vocale apparaît au-dessus du champ de saisie, dans une session ouverte
   ~0,9 s de silence (réglable), ou un second appui arrête la capture. Pendant la prise de
   parole, la barre affiche une **forme d'onde en direct**, un **chronomètre** et le voyant
   rouge d'enregistrement (`docs/enregistrement-vocal.png`).
-- **Piloter** : les pastilles `Dictée` et `Lecture` de la barre activent ou coupent chaque
+- **Conversation** : pastille `Conversation` (active par défaut) → **veille vocale**. La barre
+  affiche « Veille · parlez quand vous voulez » ; dès qu'une parole est détectée (seuil calibré
+  sur le bruit de fond, pré-roll de 340 ms pour ne pas couper la première syllabe), elle passe à
+  « Je vous écoute… », puis envoie la transcription et lit la réponse. Le micro est coupé pendant
+  la lecture (semi-duplex) pour éviter l'écho. Le bouton micro suspend/reprend la veille.
+- **Piloter** : les pastilles `Dictée`, `Lecture` et `Conversation` activent ou coupent chaque
   module (état partagé, conservé entre sessions et redémarrages). Le panneau
   **Pilotage vocal** (icône curseurs dans l'en-tête de session) reprend les interrupteurs,
   l'état du moteur (GPU, modèle, voix), les boutons **Démarrer / Redémarrer / Arrêter** du
@@ -92,7 +98,7 @@ La barre vocale apparaît au-dessus du champ de saisie, dans une session ouverte
 | `language` | `fr` | langue de dictée (`fr`, `en`, `auto`) |
 | `voice` | `ff_siwis` | voix Kokoro |
 | `speed` | `1` | vitesse de lecture |
-| `autoSend` | `false` | `false` = texte inséré dans le champ (relecture), `true` = envoi direct |
+| `autoSend` | `true` | validation automatique : la dictée est envoyée dès la fin de la parole (`false` = insérée dans le champ pour relecture) |
 | `readReplies` | `true` | lire les réponses |
 | `readMode` | `summary` | `summary` = résumé parlé du modèle, `full` = réponse intégrale rendue |
 | `readCode` | `false` | lire les blocs de code (mode intégral) |

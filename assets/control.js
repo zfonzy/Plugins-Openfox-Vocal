@@ -8,6 +8,7 @@
     badge: document.getElementById('badge'),
     stt: document.getElementById('toggle-stt'),
     tts: document.getElementById('toggle-tts'),
+    conv: document.getElementById('toggle-conv'),
     svcState: document.getElementById('svc-state'),
     svcGpu: document.getElementById('svc-gpu'),
     svcStt: document.getElementById('svc-stt'),
@@ -28,7 +29,11 @@
     testOut: document.getElementById('test-out'),
   }
 
-  const state = { settings: null, toggles: { sttEnabled: true, ttsEnabled: true }, recording: false }
+  const state = {
+    settings: null,
+    toggles: { sttEnabled: true, ttsEnabled: true, conversation: false },
+    recording: false,
+  }
 
   function headers(extra) {
     const result = Object.assign({}, extra || {})
@@ -62,6 +67,7 @@
   function renderToggles() {
     els.stt.setAttribute('aria-checked', String(state.toggles.sttEnabled))
     els.tts.setAttribute('aria-checked', String(state.toggles.ttsEnabled))
+    els.conv.setAttribute('aria-checked', String(state.toggles.conversation))
     if (!state.toggles.sttEnabled && !state.toggles.ttsEnabled) setBadge('Tout désactivé', 'off')
   }
 
@@ -88,7 +94,11 @@
   async function refresh() {
     try {
       const result = await rpc('voice.state')
-      state.toggles = { sttEnabled: result.sttEnabled, ttsEnabled: result.ttsEnabled }
+      state.toggles = {
+        sttEnabled: result.sttEnabled,
+        ttsEnabled: result.ttsEnabled,
+        conversation: result.conversation,
+      }
       renderToggles()
       renderService(result.health)
       if (!state.settings) {
@@ -107,21 +117,20 @@
   }
 
   async function toggle(target) {
-    const current = target === 'stt' ? state.toggles.sttEnabled : state.toggles.ttsEnabled
     try {
-      const result = await rpc('voice.setToggle', { target, value: !current })
-      state.toggles = { sttEnabled: result.sttEnabled, ttsEnabled: result.ttsEnabled }
+      const result = await rpc('voice.setToggle', { target, value: 'toggle' })
+      state.toggles = {
+        sttEnabled: result.sttEnabled,
+        ttsEnabled: result.ttsEnabled,
+        conversation: result.conversation,
+      }
       renderToggles()
-      setBadge(
-        target === 'stt'
-          ? state.toggles.sttEnabled
-            ? 'Dictée activée'
-            : 'Dictée coupée'
-          : state.toggles.ttsEnabled
-            ? 'Lecture activée'
-            : 'Lecture coupée',
-        'on',
-      )
+      const labels = {
+        stt: state.toggles.sttEnabled ? 'Dictée activée' : 'Dictée coupée',
+        tts: state.toggles.ttsEnabled ? 'Lecture activée' : 'Lecture coupée',
+        conversation: state.toggles.conversation ? 'Conversation activée' : 'Conversation coupée',
+      }
+      setBadge(labels[target] || 'Mis à jour', 'on')
       await refresh()
     } catch (error) {
       setBadge('Échec du basculement', 'off')
@@ -312,6 +321,9 @@
   })
   els.tts.addEventListener('click', function () {
     void toggle('tts')
+  })
+  els.conv.addEventListener('click', function () {
+    void toggle('conversation')
   })
   els.svcStart.addEventListener('click', function () {
     void serviceAction('start')

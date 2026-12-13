@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.2.0
+
+### Ajouté
+
+- **Veille vocale** : flux micro persistant, calibration du bruit de fond, pré-roll de 340 ms,
+  capture automatique de l'énoncé puis retour en veille après la réponse lue (semi-duplex).
+- Interrupteur **Conversation** (actif par défaut) dans la barre et dans le panneau de pilotage.
+- **Validation automatique** par défaut : la dictée est envoyée dès la fin de la parole.
+- Réglages appliqués à chaud dans la barre (plus de rechargement de l'iframe toutes les 20 s).
+- Diagnostic micro : niveau max affiché quand aucun son n'est détecté.
+
+### Corrigé
+
+- La barre ne se remonte plus périodiquement (une prise de parole n'est plus interrompue).
+
 ## 1.1.0
 
 ### Ajouté
