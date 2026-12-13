@@ -180,6 +180,7 @@ export function register(registry: PluginRegistry): void {
         hotkey: settings.hotkey,
         inputDevice: settings.inputDevice,
         sensitivity: settings.sensitivity,
+        wakeWord: settings.wakeWord,
         silenceMs: settings.silenceMs,
         maxSeconds: settings.maxSeconds,
         sttEnabled: toggles.sttEnabled,

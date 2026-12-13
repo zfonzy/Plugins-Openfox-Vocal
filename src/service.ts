@@ -54,6 +54,7 @@ export function buildFrameUrl(options: {
   hotkey: string
   inputDevice?: string
   sensitivity?: number
+  wakeWord?: string
   silenceMs: number
   maxSeconds: number
   sttEnabled?: boolean
@@ -74,6 +75,7 @@ export function buildFrameUrl(options: {
     hotkey: options.hotkey,
     mic: options.inputDevice || '',
     sens: String(options.sensitivity ?? 1),
+    wake: options.wakeWord || '',
     silence: String(options.silenceMs),
     maxseconds: String(options.maxSeconds),
     stt: options.sttEnabled === false ? '0' : '1',

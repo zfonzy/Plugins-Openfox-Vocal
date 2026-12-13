@@ -14,6 +14,7 @@ export interface VoiceSettings {
   hotkey: string
   inputDevice: string
   sensitivity: number
+  wakeWord: string
   silenceMs: number
   maxSeconds: number
 }
@@ -32,6 +33,7 @@ export const DEFAULT_SETTINGS: VoiceSettings = {
   hotkey: 'ctrl+shift+space',
   inputDevice: '',
   sensitivity: 1,
+  wakeWord: 'fox',
   silenceMs: 700,
   maxSeconds: 30,
 }
@@ -75,6 +77,8 @@ export function normalizeSettings(raw: Record<string, unknown> | undefined): Voi
       typeof values.hotkey === 'string' && values.hotkey.trim() ? values.hotkey.trim() : DEFAULT_SETTINGS.hotkey,
     inputDevice: typeof values.inputDevice === 'string' ? values.inputDevice.trim() : '',
     sensitivity: clamp(Number(values.sensitivity ?? DEFAULT_SETTINGS.sensitivity), 0.5, 3),
+    wakeWord:
+      typeof values.wakeWord === 'string' ? values.wakeWord.trim() : DEFAULT_SETTINGS.wakeWord,
     silenceMs: clamp(Number(values.silenceMs ?? DEFAULT_SETTINGS.silenceMs), 300, 3000),
     maxSeconds: clamp(Number(values.maxSeconds ?? DEFAULT_SETTINGS.maxSeconds), 5, 300),
   }
@@ -189,6 +193,16 @@ export const settingsSchema: PluginSettingsSchema = {
         fr: '1 = normal. Augmente (1,5–2,5) si le bruit ambiant ou une télé déclenche le micro.',
       },
       default: 1,
+    },
+    {
+      key: 'wakeWord',
+      type: 'text',
+      label: { en: 'Wake word', fr: 'Mot d’activation' },
+      description: {
+        en: 'Only phrases containing this word are sent (e.g. « Fox, … »). Empty = send everything.',
+        fr: 'Seules les phrases contenant ce mot sont envoyées (ex. « Fox, … »). Vide = tout envoyer.',
+      },
+      default: 'fox',
     },
     {
       key: 'silenceMs',
