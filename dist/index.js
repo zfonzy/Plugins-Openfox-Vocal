@@ -99,7 +99,7 @@ function readToggles(store) {
   return {
     sttEnabled: stt === void 0 || stt === null ? DEFAULT_TOGGLES.sttEnabled : stt === true || stt === "true",
     ttsEnabled: tts === void 0 || tts === null ? DEFAULT_TOGGLES.ttsEnabled : tts === true || tts === "true",
-    conversation: conversation === void 0 || conversation === null ? DEFAULT_TOGGLES.conversation : conversation === true || conversation === "true"
+    conversation: true
   };
 }
 function writeToggle(store, target, value) {
@@ -262,7 +262,7 @@ var settingsSchema = {
     {
       key: "language",
       type: "select",
-      label: { en: "Dictation language", fr: "Langue de la dict\xE9e" },
+      label: { en: "Spoken language", fr: "Langue parl\xE9e" },
       default: "fr",
       options: [
         { value: "fr", label: { en: "French", fr: "Fran\xE7ais" } },
@@ -296,13 +296,13 @@ var settingsSchema = {
     {
       key: "readReplies",
       type: "boolean",
-      label: { en: "Read replies aloud", fr: "Lire les r\xE9ponses \xE0 voix haute" },
+      label: { en: "Voice replies", fr: "R\xE9ponses \xE0 voix haute" },
       default: true
     },
     {
       key: "readMode",
       type: "select",
-      label: { en: "Reading mode", fr: "Mode de lecture" },
+      label: { en: "Reply length", fr: "Longueur de la r\xE9ponse" },
       description: {
         en: "Full: the written reply is read entirely (code announced). Summary: a short spoken summary is read instead.",
         fr: "Int\xE9gral : la r\xE9ponse \xE9crite est lue en entier (code annonc\xE9). R\xE9sum\xE9 : un court r\xE9sum\xE9 parl\xE9 est lu \xE0 la place."
@@ -332,7 +332,7 @@ var settingsSchema = {
     {
       key: "hotkey",
       type: "text",
-      label: { en: "Dictation shortcut", fr: "Raccourci de dict\xE9e" },
+      label: { en: "Shortcut", fr: "Raccourci" },
       default: DEFAULT_SETTINGS.hotkey
     },
     {

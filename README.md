@@ -75,15 +75,15 @@ La barre vocale apparaît au-dessus du champ de saisie, dans une session ouverte
   ~0,9 s de silence (réglable), ou un second appui arrête la capture. Pendant la prise de
   parole, la barre affiche une **forme d'onde en direct**, un **chronomètre** et le voyant
   rouge d'enregistrement (`docs/enregistrement-vocal.png`).
-- **Veille** : pastille `Veille` (active par défaut) → **veille vocale**, indépendante de la synthèse. La barre
+- **Micro** : bouton micro → écoute continue (mode conversation unique). La barre
   affiche « Veille · parlez quand vous voulez » ; dès qu'une parole est détectée (seuil calibré
   sur le bruit de fond, pré-roll de 340 ms pour ne pas couper la première syllabe), elle passe à
   « Je vous écoute… », puis envoie la transcription et lit la réponse. **La capture et la lecture ne
   se superposent jamais** : le processeur audio est déconnecté de la source pendant la synthèse
   (micro réellement muet, pas seulement ignoré), puis reconnecté à la fin de la lecture. Le bouton
   micro suspend/reprend la veille, la pastille `Veille` l'active ou la coupe.
-- **Piloter** : les pastilles `Dictée`, `Lecture` et `Conversation` activent ou coupent chaque
-  module (état partagé, conservé entre sessions et redémarrages). Le panneau
+- **Piloter** : le bouton micro coupe/active l'écoute, le bouton haut-parleur coupe/active la voix
+  (état partagé, conservé entre sessions et redémarrages). Le panneau
   **Pilotage vocal** (icône curseurs dans l'en-tête de session) reprend les interrupteurs,
   l'état du moteur (GPU, modèle, voix), les boutons **Démarrer / Redémarrer / Arrêter** du
   service `systemd`, les réglages rapides et deux tests (voix, dictée).
@@ -189,6 +189,10 @@ cd service && PYTHONPATH=. .venv/bin/python scripts/smoke_test.py
     ├── systemd/
     └── install.sh
 ```
+
+## Auteur
+
+Réalisé par **Neo035**.
 
 ## Licence
 

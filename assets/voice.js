@@ -34,12 +34,7 @@
     timerValue: document.getElementById('timer-value'),
     status: document.getElementById('status'),
     level: document.getElementById('level'),
-    read: document.getElementById('read'),
-    stop: document.getElementById('stop'),
-    toggleStt: document.getElementById('toggle-stt'),
-    toggleTts: document.getElementById('toggle-tts'),
-    toggleConv: document.getElementById('toggle-conv'),
-    toggleMode: document.getElementById('toggle-mode'),
+    speaker: document.getElementById('speaker'),
   }
 
   const state = {
@@ -102,14 +97,14 @@
   }
 
   function applyToggles() {
-    els.toggleStt.setAttribute('aria-pressed', String(state.sttEnabled))
-    els.toggleTts.setAttribute('aria-pressed', String(state.ttsEnabled))
-    els.toggleConv.setAttribute('aria-pressed', String(state.conversation))
-    els.toggleMode.setAttribute('aria-pressed', String(config.readMode === 'full'))
-    els.toggleMode.textContent = config.readMode === 'full' ? 'Complet' : 'Court'
-    els.mic.disabled = !state.sttEnabled
-    els.mic.title = state.sttEnabled ? 'Dicter (Ctrl+Shift+Espace)' : 'Dictée désactivée'
-    els.read.disabled = !state.ttsEnabled
+    els.mic.setAttribute('aria-pressed', String(state.sttEnabled))
+    els.mic.title = state.sttEnabled
+      ? 'Reconnaissance vocale active — cliquer pour couper'
+      : 'Reconnaissance vocale coupée — cliquer pour activer'
+    els.speaker.dataset.off = state.ttsEnabled ? '0' : '1'
+    els.speaker.title = state.ttsEnabled
+      ? 'Synthèse vocale active — cliquer pour couper'
+      : 'Synthèse vocale coupée — cliquer pour activer'
     if (!state.sttEnabled && state.recording) void stopRecording(false)
     if (!state.ttsEnabled && (state.speaking || state.queue.length > 0)) stopPlayback()
     if (!state.conversation) {
@@ -152,7 +147,7 @@
     if (state.queue.length > 0) return
     if (state.muted) unmuteCapture()
     if (state.standby) {
-      setStatus('Veille · parlez quand vous voulez')
+      setStatus('Parlez quand vous voulez')
       return
     }
     void startStandby()
@@ -186,7 +181,7 @@
     state.processor.connect(state.context.destination)
     state.standby = true
     els.mic.classList.add('active')
-    setStatus('Veille · parlez quand vous voulez')
+    setStatus('Parlez quand vous voulez')
   }
 
   function muteCapture() {
@@ -313,7 +308,7 @@
     state.ring = []
     resetMeter()
     if (chunks.length < 3) {
-      setStatus('Veille · parlez quand vous voulez')
+      setStatus('Parlez quand vous voulez')
       return
     }
     const merged = downsample(mergeChunks(chunks), state.sampleRate || TARGET_RATE)
@@ -335,23 +330,6 @@
       }
     } catch (error) {
       setStatus('Basculement impossible', true)
-    }
-  }
-
-  async function toggleMode() {
-    const next = config.readMode === 'full' ? 'summary' : 'full'
-    try {
-      const response = await api(`/api/plugins/${PLUGIN_ID}/settings?scope=global`, {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ values: { serviceUrl: config.service, readMode: next }, scope: 'global' }),
-      })
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      config.readMode = next
-      applyToggles()
-      setStatus(next === 'full' ? 'Lecture : réponse complète' : 'Lecture : réponse courte')
-    } catch (error) {
-      setStatus('Réglage impossible', true)
     }
   }
 
@@ -612,7 +590,7 @@
         setStatus(`Aucun son détecté (max ${state.peak.toFixed(3)}) — vérifie le micro`, true)
         return
       }
-      setStatus(state.conversation ? 'Conversation · parlez' : 'Prêt')
+      setStatus(state.conversation ? 'Parlez quand vous voulez' : 'Prêt')
       if (state.conversation) scheduleListen(500)
       return
     }
@@ -640,7 +618,7 @@
       const payload = await response.json()
       const text = (payload.text || '').trim()
       if (!text) {
-        setStatus(state.conversation ? 'Conversation · parlez' : 'Transcription vide')
+        setStatus(state.conversation ? 'Parlez quand vous voulez' : 'Transcription vide')
         if (state.conversation) scheduleListen(500)
         return
       }
@@ -649,12 +627,12 @@
       if (mode === 'sent') {
         if (state.conversation) {
           state.awaitingReply = true
-          setStatus(`Veille · envoyé (${sessionTag}) · réponse en cours`)
+          setStatus(`Envoyé · réponse en cours`)
         } else {
-          setStatus(`Dictée · ${payload.latency_ms} ms · envoyée (${sessionTag})`)
+          setStatus(`Envoyé en ${payload.latency_ms} ms`)
         }
       } else if (mode === 'inserted') {
-        setStatus(`Dictée · ${payload.latency_ms} ms · à relire`)
+        setStatus(`Texte placé dans le champ · ${payload.latency_ms} ms`)
         if (state.conversation) scheduleListen(800)
       } else {
         setStatus(`Envoi impossible (${mode}) — texte placé dans le champ`, true)
@@ -751,8 +729,7 @@
       state.audio = null
     }
     state.speaking = false
-    els.read.classList.remove('active')
-    setStatus(state.conversation ? 'Veille · parlez quand vous voulez' : 'Prêt')
+    setStatus(state.conversation ? 'Parlez quand vous voulez' : 'Prêt')
   }
 
   function enqueue(text, priority) {
@@ -769,11 +746,10 @@
     trace(`drain start q=${state.queue.length} token=${state.playbackToken}`)
     muteCapture()
     const token = state.playbackToken
-    els.read.classList.add('active')
     while (state.queue.length > 0 && token === state.playbackToken) {
       const sentence = state.queue.shift()
       trace(`speak q=${state.queue.length} len=${sentence.length}`)
-      setStatus(state.queue.length > 0 ? `Lecture… ${state.queue.length + 1} phrases` : 'Lecture…')
+      setStatus(state.queue.length > 0 ? `Voix… ${state.queue.length + 1} phrases` : 'Voix…')
       try {
         const response = await fetch(`${config.service}/tts`, {
           method: 'POST',
@@ -803,12 +779,11 @@
     trace(`drain end token=${token} cur=${state.playbackToken}`)
     if (token === state.playbackToken) {
       state.speaking = false
-      els.read.classList.remove('active')
       unmuteCapture()
       if (state.conversation && state.standby) {
-        setStatus('Veille · parlez quand vous voulez')
+        setStatus('Parlez quand vous voulez')
       } else {
-        setStatus(state.conversation ? 'Conversation · parlez' : 'Prêt')
+        setStatus(state.conversation ? 'Parlez quand vous voulez' : 'Prêt')
         if (state.conversation) scheduleListen(500)
       }
     }
@@ -834,7 +809,7 @@
       }
       unlockAudio()
       if (audioCtx && audioCtx.state === 'suspended') {
-        setStatus('Son bloqué par le navigateur — clique une fois dans la page', true)
+        setStatus('Son bloqué — clique une fois dans la page', true)
       }
       if (!audioCtx) {
         const url = URL.createObjectURL(blob)
@@ -907,12 +882,12 @@
       const payload = await response.json()
       const spoken = (payload.spoken || '').trim()
       if (!spoken) return
-      setStatus(`Lecture · ${spoken.length} caractères`)
+      setStatus(`Voix · ${spoken.length} caractères`)
       els.status.title = spoken
       void rpc('voice.recordSpoken', { text: spoken })
       enqueue(spoken, true)
     } catch (error) {
-      setStatus('Synthèse indisponible', true)
+      setStatus('Voix indisponible', true)
     }
   }
 
@@ -965,7 +940,7 @@
       state.spoken = { id: last.id, length: content.length }
       state.awaitingReply = false
       if (config.readReplies && state.ttsEnabled) {
-        setStatus('Réponse affichée · lecture dans un instant')
+        setStatus('Réponse affichée · voix dans un instant')
         await new Promise(function (resolve) {
           setTimeout(resolve, 1500)
         })
@@ -1036,51 +1011,44 @@
     return event.key.toLowerCase() === key || code === key || code === `key${key}`
   }
 
+  async function toggleRecognition() {
+    const next = !state.sttEnabled
+    try {
+      await rpc('voice.setToggle', { target: 'stt', value: next })
+      await rpc('voice.setToggle', { target: 'conversation', value: next })
+      state.paused = false
+      setToggles(next, state.ttsEnabled, next)
+      if (next) {
+        setStatus('Micro activé')
+        void startStandby()
+      } else {
+        stopStandby()
+        stopPlayback()
+        setStatus('Micro coupé')
+      }
+    } catch (error) {
+      setStatus('Basculement impossible', true)
+    }
+  }
+
+  async function toggleSynthesis() {
+    const next = !state.ttsEnabled
+    try {
+      await rpc('voice.setToggle', { target: 'tts', value: next })
+      setToggles(state.sttEnabled, next, state.conversation)
+      if (!next) stopPlayback()
+      setStatus(next ? 'Voix activée' : 'Voix coupée')
+    } catch (error) {
+      setStatus('Basculement impossible', true)
+    }
+  }
+
   els.mic.addEventListener('click', function () {
-    if (state.standby) {
-      state.paused = true
-      stopStandby()
-      setStatus('Veille suspendue')
-      return
-    }
-    state.paused = false
-    if (state.conversation) {
-      void startStandby()
-      return
-    }
-    state.paused = false
-    if (state.recording) void stopRecording(true)
-    else void startRecording()
+    void toggleRecognition()
   })
 
-  els.stop.addEventListener('click', function () {
-    state.paused = true
-    state.awaitingReply = false
-    stopStandby()
-    if (state.conversationTimer) clearTimeout(state.conversationTimer)
-    state.conversationTimer = null
-    if (state.recording) void stopRecording(false)
-    stopPlayback()
-  })
-
-  els.read.addEventListener('click', function () {
-    readLastReply()
-  })
-
-  els.toggleStt.addEventListener('click', function () {
-    void toggleModule('stt')
-  })
-
-  els.toggleTts.addEventListener('click', function () {
-    void toggleModule('tts')
-  })
-
-  els.toggleConv.addEventListener('click', function () {
-    void toggleModule('conversation')
-  })
-
-  els.toggleMode.addEventListener('click', function () {
-    void toggleMode()
+  els.speaker.addEventListener('click', function () {
+    void toggleSynthesis()
   })
 
   function firstGesture() {

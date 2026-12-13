@@ -94,7 +94,7 @@ export const settingsSchema: PluginSettingsSchema = {
     {
       key: 'language',
       type: 'select',
-      label: { en: 'Dictation language', fr: 'Langue de la dictée' },
+      label: { en: 'Spoken language', fr: 'Langue parlée' },
       default: 'fr',
       options: [
         { value: 'fr', label: { en: 'French', fr: 'Français' } },
@@ -128,13 +128,13 @@ export const settingsSchema: PluginSettingsSchema = {
     {
       key: 'readReplies',
       type: 'boolean',
-      label: { en: 'Read replies aloud', fr: 'Lire les réponses à voix haute' },
+      label: { en: 'Voice replies', fr: 'Réponses à voix haute' },
       default: true,
     },
     {
       key: 'readMode',
       type: 'select',
-      label: { en: 'Reading mode', fr: 'Mode de lecture' },
+      label: { en: 'Reply length', fr: 'Longueur de la réponse' },
       description: {
         en: 'Full: the written reply is read entirely (code announced). Summary: a short spoken summary is read instead.',
         fr: 'Intégral : la réponse écrite est lue en entier (code annoncé). Résumé : un court résumé parlé est lu à la place.',
@@ -164,7 +164,7 @@ export const settingsSchema: PluginSettingsSchema = {
     {
       key: 'hotkey',
       type: 'text',
-      label: { en: 'Dictation shortcut', fr: 'Raccourci de dictée' },
+      label: { en: 'Shortcut', fr: 'Raccourci' },
       default: DEFAULT_SETTINGS.hotkey,
     },
     {

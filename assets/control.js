@@ -8,7 +8,7 @@
     badge: document.getElementById('badge'),
     stt: document.getElementById('toggle-stt'),
     tts: document.getElementById('toggle-tts'),
-    conv: document.getElementById('toggle-conv'),
+
     svcState: document.getElementById('svc-state'),
     svcGpu: document.getElementById('svc-gpu'),
     svcStt: document.getElementById('svc-stt'),
@@ -72,7 +72,6 @@
   function renderToggles() {
     els.stt.setAttribute('aria-checked', String(state.toggles.sttEnabled))
     els.tts.setAttribute('aria-checked', String(state.toggles.ttsEnabled))
-    els.conv.setAttribute('aria-checked', String(state.toggles.conversation))
     if (!state.toggles.sttEnabled && !state.toggles.ttsEnabled) setBadge('Tout désactivé', 'off')
   }
 
@@ -134,7 +133,7 @@
       const labels = {
         stt: state.toggles.sttEnabled ? 'Dictée activée' : 'Dictée coupée',
         tts: state.toggles.ttsEnabled ? 'Lecture activée' : 'Lecture coupée',
-        conversation: state.toggles.conversation ? 'Veille activée' : 'Veille coupée',
+
       }
       setBadge(labels[target] || 'Mis à jour', 'on')
       await refresh()
@@ -389,9 +388,6 @@
   })
   els.tts.addEventListener('click', function () {
     void toggle('tts')
-  })
-  els.conv.addEventListener('click', function () {
-    void toggle('conversation')
   })
   els.svcStart.addEventListener('click', function () {
     void serviceAction('start')
