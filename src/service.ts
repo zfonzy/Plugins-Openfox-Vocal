@@ -1,0 +1,75 @@
+export interface ServiceHealth {
+  ok: boolean
+  reachable: boolean
+  ready?: boolean
+  cuda?: boolean
+  gpu?: string | null
+  stt?: { model?: string; device?: string; ready?: boolean }
+  tts?: { engine?: string; voice?: string; device?: string; ready?: boolean }
+  version?: string
+  lastError?: string | null
+  error?: string
+}
+
+export async function fetchHealth(baseUrl: string, timeoutMs = 4000): Promise<ServiceHealth> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const response = await fetch(`${baseUrl.replace(/\/+$/, '')}/health`, { signal: controller.signal })
+    if (!response.ok) {
+      return { ok: false, reachable: true, error: `HTTP ${response.status}` }
+    }
+    const payload = (await response.json()) as Record<string, unknown>
+    return {
+      ok: payload.ok === true,
+      reachable: true,
+      ready: payload.ready === true,
+      cuda: payload.cuda === true,
+      gpu: (payload.gpu as string | null) ?? null,
+      stt: (payload.stt as ServiceHealth['stt']) ?? undefined,
+      tts: (payload.tts as ServiceHealth['tts']) ?? undefined,
+      version: (payload.version as string | undefined) ?? undefined,
+      lastError: (payload.last_error as string | null) ?? null,
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    return { ok: false, reachable: false, error: message }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export function buildFrameUrl(options: {
+  assetBase: string
+  sessionId: string
+  serviceUrl: string
+  language: string
+  voice: string
+  speed: number
+  autoSend: boolean
+  readReplies: boolean
+  readMode: 'summary' | 'full'
+  readCode: boolean
+  progressNotes: boolean
+  hotkey: string
+  silenceMs: number
+  maxSeconds: number
+}): string {
+  const params = new URLSearchParams({
+    session: options.sessionId,
+    service: options.serviceUrl,
+    language: options.language,
+    voice: options.voice,
+    speed: String(options.speed),
+    autosend: options.autoSend ? '1' : '0',
+    read: options.readReplies ? '1' : '0',
+    readmode: options.readMode,
+    readcode: options.readCode ? '1' : '0',
+    progress: options.progressNotes ? '1' : '0',
+    hotkey: options.hotkey,
+    silence: String(options.silenceMs),
+    maxseconds: String(options.maxSeconds),
+  })
+  const base = options.assetBase.replace(/\/+$/, '')
+  return `${base}/assets/voice.html?${params.toString()}`
+}

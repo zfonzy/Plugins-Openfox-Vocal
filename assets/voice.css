@@ -1,0 +1,119 @@
+:root {
+  --voice-fg: #1c1d21;
+  --voice-bg: #f4f5f7;
+  --voice-border: #d8dae0;
+  --voice-accent: #4c6fff;
+  --voice-danger: #d14343;
+  --voice-muted: #6b6f76;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --voice-fg: #e9eaee;
+    --voice-bg: #1f2126;
+    --voice-border: #33363d;
+    --voice-accent: #7d93ff;
+    --voice-danger: #f16b6b;
+    --voice-muted: #9aa0aa;
+  }
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--voice-fg);
+  font: 13px/1.2 system-ui, -apple-system, "Segoe UI", sans-serif;
+  overflow: hidden;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 2px 6px;
+  background: var(--voice-bg);
+  border: 1px solid var(--voice-border);
+  border-radius: 8px;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--voice-border);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.icon svg {
+  width: 15px;
+  height: 15px;
+  fill: currentColor;
+  stroke: currentColor;
+}
+
+.icon:hover {
+  border-color: var(--voice-accent);
+}
+
+.icon.active {
+  background: var(--voice-accent);
+  border-color: var(--voice-accent);
+  color: #fff;
+}
+
+.icon.danger {
+  color: var(--voice-danger);
+  border-color: var(--voice-danger);
+}
+
+.icon[disabled] {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.meter {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 16px;
+  width: 30px;
+}
+
+.meter span {
+  width: 4px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--voice-border);
+  transition: height 80ms linear, background 120ms linear;
+}
+
+.meter.live span {
+  background: var(--voice-accent);
+}
+
+.status {
+  color: var(--voice-muted);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 40vw;
+}
+
+.status.error {
+  color: var(--voice-danger);
+}

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="voice.css" />
+    <title>OpenFox Voice</title>
+  </head>
+  <body>
+    <div class="bar" id="bar">
+      <button id="mic" class="icon" title="Dicter (Ctrl+Shift+Espace)" aria-label="Dicter">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="9" y="3" width="6" height="11" rx="3"></rect>
+          <path d="M5 11a7 7 0 0 0 14 0" fill="none" stroke-width="2" stroke-linecap="round"></path>
+          <path d="M12 18v3" fill="none" stroke-width="2" stroke-linecap="round"></path>
+        </svg>
+      </button>
+      <div class="meter" id="meter"><span></span><span></span><span></span><span></span><span></span></div>
+      <div class="status" id="status">Prêt</div>
+      <div class="spacer"></div>
+      <button id="read" class="icon" title="Lire la dernière réponse" aria-label="Lire la dernière réponse">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 9v6h3l5 4V5L7 9H4z"></path>
+          <path d="M16 8a5 5 0 0 1 0 8" fill="none" stroke-width="2" stroke-linecap="round"></path>
+        </svg>
+      </button>
+      <button id="stop" class="icon" title="Arrêter" aria-label="Arrêter">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"></rect></svg>
+      </button>
+    </div>
+    <script src="voice.js"></script>
+  </body>
+</html>

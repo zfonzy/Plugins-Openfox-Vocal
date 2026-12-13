@@ -1,0 +1,179 @@
+import type { PluginSettingsSchema } from 'openfox/plugin'
+
+export interface VoiceSettings {
+  serviceUrl: string
+  assetBase: string
+  language: string
+  voice: string
+  speed: number
+  autoSend: boolean
+  readReplies: boolean
+  readMode: 'summary' | 'full'
+  readCode: boolean
+  progressNotes: boolean
+  hotkey: string
+  silenceMs: number
+  maxSeconds: number
+}
+
+export const DEFAULT_SETTINGS: VoiceSettings = {
+  serviceUrl: 'http://127.0.0.1:8791',
+  assetBase: '/api/plugins/openfox-voice/assets',
+  language: 'fr',
+  voice: 'ff_siwis',
+  speed: 1,
+  autoSend: false,
+  readReplies: true,
+  readMode: 'summary',
+  readCode: false,
+  progressNotes: true,
+  hotkey: 'ctrl+shift+space',
+  silenceMs: 900,
+  maxSeconds: 60,
+}
+
+const clamp = (value: number, min: number, max: number): number =>
+  Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : min
+
+export function normalizeBaseUrl(raw: unknown): string {
+  const fallback = DEFAULT_SETTINGS.serviceUrl
+  if (typeof raw !== 'string' || !raw.trim()) return fallback
+  const trimmed = raw.trim().replace(/\/+$/, '')
+  try {
+    const url = new URL(trimmed)
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return fallback
+    return `${url.origin}${url.pathname === '/' ? '' : url.pathname}`
+  } catch {
+    return fallback
+  }
+}
+
+export function normalizeSettings(raw: Record<string, unknown> | undefined): VoiceSettings {
+  const values = raw ?? {}
+  const readMode = values.readMode === 'full' ? 'full' : 'summary'
+  return {
+    serviceUrl: normalizeBaseUrl(values.serviceUrl),
+    assetBase:
+      typeof values.assetBase === 'string' && values.assetBase.trim()
+        ? values.assetBase.trim().replace(/\/+$/, '')
+        : DEFAULT_SETTINGS.assetBase,
+    language:
+      typeof values.language === 'string' && values.language.trim() ? values.language.trim() : 'fr',
+    voice: typeof values.voice === 'string' && values.voice.trim() ? values.voice.trim() : 'ff_siwis',
+    speed: clamp(Number(values.speed ?? DEFAULT_SETTINGS.speed), 0.5, 2),
+    autoSend: values.autoSend === true || values.autoSend === 'true',
+    readReplies: values.readReplies === undefined ? true : values.readReplies === true || values.readReplies === 'true',
+    readMode,
+    readCode: values.readCode === true || values.readCode === 'true',
+    progressNotes: values.progressNotes === undefined ? true : values.progressNotes === true || values.progressNotes === 'true',
+    hotkey:
+      typeof values.hotkey === 'string' && values.hotkey.trim() ? values.hotkey.trim() : DEFAULT_SETTINGS.hotkey,
+    silenceMs: clamp(Number(values.silenceMs ?? DEFAULT_SETTINGS.silenceMs), 300, 3000),
+    maxSeconds: clamp(Number(values.maxSeconds ?? DEFAULT_SETTINGS.maxSeconds), 5, 300),
+  }
+}
+
+export const settingsSchema: PluginSettingsSchema = {
+  fields: [
+    {
+      key: 'serviceUrl',
+      type: 'text',
+      label: { en: 'Voice service URL', fr: 'URL du service vocal' },
+      description: {
+        en: 'Local HTTP endpoint of the OpenFox Voice service (Python).',
+        fr: 'Adresse HTTP locale du service OpenFox Voice (Python).',
+      },
+      default: DEFAULT_SETTINGS.serviceUrl,
+      placeholder: 'http://127.0.0.1:8791',
+      required: true,
+    },
+    {
+      key: 'language',
+      type: 'select',
+      label: { en: 'Dictation language', fr: 'Langue de la dictée' },
+      default: 'fr',
+      options: [
+        { value: 'fr', label: { en: 'French', fr: 'Français' } },
+        { value: 'en', label: { en: 'English', fr: 'Anglais' } },
+        { value: 'auto', label: { en: 'Automatic', fr: 'Automatique' } },
+      ],
+    },
+    {
+      key: 'voice',
+      type: 'text',
+      label: { en: 'Voice', fr: 'Voix' },
+      description: { en: 'Kokoro voice id, e.g. ff_siwis.', fr: 'Identifiant de voix Kokoro, ex. ff_siwis.' },
+      default: DEFAULT_SETTINGS.voice,
+    },
+    {
+      key: 'speed',
+      type: 'number',
+      label: { en: 'Speech speed', fr: 'Vitesse de lecture' },
+      default: 1,
+    },
+    {
+      key: 'autoSend',
+      type: 'boolean',
+      label: { en: 'Send transcript automatically', fr: 'Envoyer la dictée automatiquement' },
+      description: {
+        en: 'Off: the transcript is inserted in the composer for review.',
+        fr: 'Désactivé : la transcription est insérée dans la zone de saisie pour relecture.',
+      },
+      default: false,
+    },
+    {
+      key: 'readReplies',
+      type: 'boolean',
+      label: { en: 'Read replies aloud', fr: 'Lire les réponses à voix haute' },
+      default: true,
+    },
+    {
+      key: 'readMode',
+      type: 'select',
+      label: { en: 'Reading mode', fr: 'Mode de lecture' },
+      description: {
+        en: 'Summary: the model writes a short spoken summary. Full: the whole reply is rendered.',
+        fr: 'Résumé : le modèle écrit un court résumé parlé. Intégral : toute la réponse est rendue.',
+      },
+      default: 'summary',
+      options: [
+        { value: 'summary', label: { en: 'Spoken summary', fr: 'Résumé parlé' } },
+        { value: 'full', label: { en: 'Full reply', fr: 'Réponse intégrale' } },
+      ],
+    },
+    {
+      key: 'readCode',
+      type: 'boolean',
+      label: { en: 'Read code blocks', fr: 'Lire les blocs de code' },
+      default: false,
+    },
+    {
+      key: 'progressNotes',
+      type: 'boolean',
+      label: { en: 'Speak progress notes', fr: 'Annoncer la progression' },
+      description: {
+        en: 'Short spoken updates while the agent runs tools.',
+        fr: 'Courtes annonces pendant l’exécution des outils.',
+      },
+      default: true,
+    },
+    {
+      key: 'hotkey',
+      type: 'text',
+      label: { en: 'Dictation shortcut', fr: 'Raccourci de dictée' },
+      default: DEFAULT_SETTINGS.hotkey,
+    },
+    {
+      key: 'silenceMs',
+      type: 'number',
+      label: { en: 'Silence before auto-stop (ms)', fr: 'Silence avant arrêt auto (ms)' },
+      default: DEFAULT_SETTINGS.silenceMs,
+    },
+    {
+      key: 'maxSeconds',
+      type: 'number',
+      label: { en: 'Maximum recording (s)', fr: 'Durée maximale d’enregistrement (s)' },
+      default: DEFAULT_SETTINGS.maxSeconds,
+    },
+  ],
+}

@@ -1,0 +1,18 @@
+[Unit]
+Description=OpenFox Voice Service (STT/TTS local GPU)
+After=graphical-session.target
+Wants=graphical-session.target
+
+[Service]
+Type=simple
+WorkingDirectory=__WORKDIR__
+Environment=OPENFOX_VOICE_HOST=127.0.0.1
+Environment=OPENFOX_VOICE_PORT=8791
+Environment=PYTHONUNBUFFERED=1
+ExecStart=__WORKDIR__/.venv/bin/python -m uvicorn voice_service.app:app --host 127.0.0.1 --port 8791
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=10
+
+[Install]
+WantedBy=default.target
