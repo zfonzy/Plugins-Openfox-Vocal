@@ -402,9 +402,15 @@
     view.setUint16(34, 16, true)
     writeString(36, 'data')
     view.setUint32(40, samples.length * 2, true)
+    let peak = 0
+    for (let index = 0; index < samples.length; index += 1) {
+      const magnitude = Math.abs(samples[index])
+      if (magnitude > peak) peak = magnitude
+    }
+    const gain = peak > 0.0001 && peak < 0.5 ? Math.min(16, 0.85 / peak) : 1
     let offset = 44
     for (let index = 0; index < samples.length; index += 1) {
-      const value = Math.max(-1, Math.min(1, samples[index]))
+      const value = Math.max(-1, Math.min(1, samples[index] * gain))
       view.setInt16(offset, value < 0 ? value * 0x8000 : value * 0x7fff, true)
       offset += 2
     }
@@ -649,13 +655,17 @@
     state.playbackToken += 1
     state.queue = []
     if (state.audio) {
-      state.audio.pause()
-      state.audio.src = ''
+      try {
+        if (state.audio.stop) state.audio.stop()
+        else state.audio.pause()
+      } catch (error) {
+        /* ignore */
+      }
       state.audio = null
     }
     state.speaking = false
     els.read.classList.remove('active')
-    setStatus('Prêt')
+    setStatus(state.conversation ? 'Veille · parlez quand vous voulez' : 'Prêt')
   }
 
   function enqueue(text, priority) {
@@ -705,30 +715,76 @@
     }
   }
 
+  let audioCtx = null
+
+  function unlockAudio() {
+    try {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)()
+      }
+      if (audioCtx.state === 'suspended') void audioCtx.resume()
+    } catch (error) {
+      audioCtx = null
+    }
+  }
+
   function playBlob(blob, token) {
     return new Promise(function (resolve) {
-      const url = URL.createObjectURL(blob)
-      const audio = new Audio(url)
-      state.audio = audio
       const finish = function () {
-        URL.revokeObjectURL(url)
-        if (state.audio === audio) state.audio = null
         resolve()
       }
-      audio.onended = finish
-      audio.onerror = finish
-      audio.play().catch(finish)
-      const guard = setInterval(function () {
-        if (token !== state.playbackToken) {
-          clearInterval(guard)
-          try {
-            audio.pause()
-          } catch (error) {
-            /* ignore */
-          }
+      unlockAudio()
+      if (audioCtx && audioCtx.state === 'suspended') {
+        setStatus('Son bloqué par le navigateur — clique une fois dans la page', true)
+      }
+      if (!audioCtx) {
+        const url = URL.createObjectURL(blob)
+        const audio = new Audio(url)
+        state.audio = audio
+        audio.onended = function () {
+          URL.revokeObjectURL(url)
           finish()
         }
-      }, 250)
+        audio.onerror = finish
+        audio.play().catch(function () {
+          setStatus('Lecture bloquée par le navigateur — clique sur 🔊', true)
+          finish()
+        })
+        return
+      }
+      blob
+        .arrayBuffer()
+        .then(function (buffer) {
+          return audioCtx.decodeAudioData(buffer)
+        })
+        .then(function (decoded) {
+          if (audioCtx.state === 'suspended') audioCtx.resume()
+          const source = audioCtx.createBufferSource()
+          source.buffer = decoded
+          source.connect(audioCtx.destination)
+          state.audio = source
+          const guard = setInterval(function () {
+            if (token !== state.playbackToken) {
+              clearInterval(guard)
+              try {
+                source.stop()
+              } catch (error) {
+                /* ignore */
+              }
+              finish()
+            }
+          }, 250)
+          source.onended = function () {
+            clearInterval(guard)
+            if (state.audio === source) state.audio = null
+            finish()
+          }
+          source.start()
+        })
+        .catch(function (error) {
+          setStatus(`Lecture impossible : ${error.message || error}`, true)
+          finish()
+        })
     })
   }
 
@@ -894,6 +950,18 @@
     void toggleModule('conversation')
   })
 
+  function firstGesture() {
+    unlockAudio()
+  }
+
+  try {
+    const doc = window.parent && window.parent.document ? window.parent.document : document
+    doc.addEventListener('pointerdown', firstGesture, { once: true })
+    doc.addEventListener('keydown', firstGesture, { once: true })
+  } catch (error) {
+    document.addEventListener('pointerdown', firstGesture, { once: true })
+  }
+
   try {
     const target = window.parent && window.parent.document ? window.parent.document : document
     target.addEventListener('keydown', function (event) {
@@ -922,6 +990,22 @@
     .catch(function () {
       setStatus('Service vocal hors ligne', true)
     })
+
+  window.__openfoxVoice = function () {
+    return {
+      standby: state.standby,
+      detecting: state.detecting,
+      speaking: state.speaking,
+      busy: state.busy,
+      conversation: state.conversation,
+      sttEnabled: state.sttEnabled,
+      ttsEnabled: state.ttsEnabled,
+      noiseFloor: state.noiseFloor,
+      peak: state.peak,
+      audio: audioCtx ? audioCtx.state : 'none',
+      queue: state.queue.length,
+    }
+  }
 
   applyToggles()
   if (state.conversation) scheduleListen(600)

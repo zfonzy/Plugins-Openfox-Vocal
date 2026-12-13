@@ -307,9 +307,15 @@
     view.setUint16(34, 16, true)
     write(36, 'data')
     view.setUint32(40, samples.length * 2, true)
+    let peak = 0
+    for (let index = 0; index < samples.length; index += 1) {
+      const magnitude = Math.abs(samples[index])
+      if (magnitude > peak) peak = magnitude
+    }
+    const gain = peak > 0.0001 && peak < 0.5 ? Math.min(16, 0.85 / peak) : 1
     let offset = 44
     for (let index = 0; index < samples.length; index += 1) {
-      const value = Math.max(-1, Math.min(1, samples[index]))
+      const value = Math.max(-1, Math.min(1, samples[index] * gain))
       view.setInt16(offset, value < 0 ? value * 0x8000 : value * 0x7fff, true)
       offset += 2
     }

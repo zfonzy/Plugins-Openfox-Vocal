@@ -106,3 +106,27 @@ def test_spoken_summary_roundtrip():
 
 def test_missing_summary_returns_none():
     assert extract_spoken_summary("Rien ici.") is None
+
+
+def test_audio_normalization_boosts_quiet_input():
+    import numpy as np
+
+    from voice_service.engines import VoiceEngines
+
+    engines = VoiceEngines.__new__(VoiceEngines)
+    quiet = np.full(1000, 0.02, dtype=np.float32)
+    normalized, peak = engines._normalize(quiet)
+    assert abs(peak - 0.02) < 1e-6
+    assert float(np.max(np.abs(normalized))) > 0.15
+
+
+def test_audio_normalization_keeps_loud_input():
+    import numpy as np
+
+    from voice_service.engines import VoiceEngines
+
+    engines = VoiceEngines.__new__(VoiceEngines)
+    loud = np.full(1000, 0.8, dtype=np.float32)
+    normalized, peak = engines._normalize(loud)
+    assert abs(peak - 0.8) < 1e-6
+    assert np.allclose(normalized, loud)

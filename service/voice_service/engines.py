@@ -182,13 +182,15 @@ class VoiceEngines:
                 return np.frombuffer(process.stdout, dtype=np.int16).astype(np.float32) / 32768.0
         raise RuntimeError("unsupported audio payload (install ffmpeg for non-WAV formats)")
 
-    def transcribe(self, data: bytes, language: str | None = None, vad: bool = True) -> dict[str, Any]:
-        self.load_stt()
-        started = time.perf_counter()
-        audio = self._decode(data)
-        if audio.size == 0:
-            raise RuntimeError("empty audio")
-        duration = float(audio.size) / 16000.0
+    def _normalize(self, audio: np.ndarray) -> tuple[np.ndarray, float]:
+        peak = float(np.max(np.abs(audio))) if audio.size else 0.0
+        if peak <= 0.0001:
+            return audio, 0.0
+        if peak < 0.5:
+            audio = audio * min(8.0, 0.9 / peak)
+        return audio.astype(np.float32), peak
+
+    def _run_stt(self, audio: np.ndarray, language: str | None, vad: bool) -> tuple[str, Any]:
         segments, info = self._stt.transcribe(
             audio,
             language=language or self.config.default_language,
@@ -199,6 +201,20 @@ class VoiceEngines:
             without_timestamps=True,
         )
         text = " ".join(segment.text.strip() for segment in segments).strip()
+        return text, info
+
+    def transcribe(self, data: bytes, language: str | None = None, vad: bool = True) -> dict[str, Any]:
+        self.load_stt()
+        started = time.perf_counter()
+        audio = self._decode(data)
+        if audio.size == 0:
+            raise RuntimeError("empty audio")
+        duration = float(audio.size) / 16000.0
+        audio, peak = self._normalize(audio)
+        text, info = self._run_stt(audio, language, vad)
+        if not text and vad:
+            logger.info("VAD removed the whole utterance (peak %.4f), retrying without VAD", peak)
+            text, info = self._run_stt(audio, language, False)
         latency = time.perf_counter() - started
         return {
             "text": text,
@@ -207,6 +223,7 @@ class VoiceEngines:
             "duration": round(duration, 2),
             "latency_ms": int(latency * 1000),
             "rtf": round(latency / duration, 3) if duration > 0 else None,
+            "peak": round(peak, 4),
         }
 
     def synthesize(self, text: str, voice: str | None = None, speed: float = 1.0) -> np.ndarray:
