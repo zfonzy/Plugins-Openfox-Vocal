@@ -91,6 +91,14 @@ def test_code_to_speech_splits_identifiers():
     assert "max value" in code_to_speech("max_value")
 
 
+def test_spoken_summary_comment_is_not_read_aloud():
+    markdown = "## Rapport\n\nVoici le détail complet du travail.\n\n<!-- say: Court. -->"
+    spoken = markdown_to_speech(markdown)
+    assert "say:" not in spoken
+    assert "Court" not in spoken
+    assert "Voici le détail complet du travail." in spoken
+
+
 def test_plain_text_is_kept():
     spoken = plain_to_speech("Bonjour, ceci est un résumé simple")
     assert spoken == "Bonjour, ceci est un résumé simple."

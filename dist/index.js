@@ -309,8 +309,8 @@ var settingsSchema = {
       },
       default: "full",
       options: [
-        { value: "full", label: { en: "Full written reply", fr: "R\xE9ponse \xE9crite int\xE9grale" } },
-        { value: "summary", label: { en: "Spoken summary", fr: "R\xE9sum\xE9 parl\xE9" } }
+        { value: "full", label: { en: "Full reply (default)", fr: "R\xE9ponse compl\xE8te (par d\xE9faut)" } },
+        { value: "summary", label: { en: "Short reply", fr: "R\xE9ponse courte (r\xE9sum\xE9)" } }
       ]
     },
     {

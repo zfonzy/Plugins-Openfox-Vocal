@@ -141,8 +141,8 @@ export const settingsSchema: PluginSettingsSchema = {
       },
       default: 'full',
       options: [
-        { value: 'full', label: { en: 'Full written reply', fr: 'Réponse écrite intégrale' } },
-        { value: 'summary', label: { en: 'Spoken summary', fr: 'Résumé parlé' } },
+        { value: 'full', label: { en: 'Full reply (default)', fr: 'Réponse complète (par défaut)' } },
+        { value: 'summary', label: { en: 'Short reply', fr: 'Réponse courte (résumé)' } },
       ],
     },
     {

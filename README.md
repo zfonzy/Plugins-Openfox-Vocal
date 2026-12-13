@@ -8,7 +8,7 @@ Le principe reprend celui de Cursor : deux usages distincts, un bouton dans la z
 | Usage | Ce que ça fait |
 | --- | --- |
 | **Dictée** | bouton micro (ou `Ctrl+Shift+Espace`) : la parole devient du texte, inséré dans le champ de saisie ou envoyé directement |
-| **Lecture** | la réponse est **écrite dans le chat** (Markdown intact) **et lue à voix haute en entier** par la voix française ; un mode « résumé parlé » reste disponible |
+| **Lecture** | la réponse complète est **écrite dans le chat** (Markdown intact) **et lue à voix haute en entier** par la voix française ; un mode « résumé parlé » reste disponible |
 | **Veille vocale** (priorité) | le micro reste ouvert : dès que vous parlez, la phrase est capturée, transcrite, envoyée, la réponse est lue, puis la veille reprend — sans clic |
 | **Pilotage** | trois interrupteurs persistants (dictée / veille / synthèse), mutuellement exclusifs à l'usage, panneau de contrôle avec état du moteur, démarrage/arrêt du service et tests |
 
@@ -103,7 +103,7 @@ La barre vocale apparaît au-dessus du champ de saisie, dans une session ouverte
 | `speed` | `1` | vitesse de lecture |
 | `autoSend` | `true` | validation automatique : la dictée est envoyée dès la fin de la parole (`false` = insérée dans le champ pour relecture) |
 | `readReplies` | `true` | lire les réponses |
-| `readMode` | `full` | `full` = la réponse écrite est lue en entier (code annoncé), `summary` = court résumé parlé |
+| `readMode` | `full` | `full` = la réponse écrite est lue **en entier** (code annoncé) ; `summary` = réponse courte. Basculable d'un clic avec la pastille `Complet` / `Court` de la barre |
 | `readCode` | `false` | lire les blocs de code (mode intégral) |
 | `progressNotes` | `true` | annonces de progression |
 | `hotkey` | `ctrl+shift+space` | raccourci de dictée |

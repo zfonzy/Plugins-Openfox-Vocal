@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.6.0
+
+### Ajouté
+
+- Pastille `Complet` / `Court` dans la barre : bascule entre lecture intégrale (défaut) et réponse
+  courte, réglage conservé côté plugin.
+- Le commentaire invisible `<!-- say: … -->` n'est plus jamais prononcé en lecture intégrale.
+
+### Modifié
+
+- Libellés du réglage de lecture : « Réponse complète (par défaut) » / « Réponse courte (résumé) ».
+
 ## 1.5.0
 
 ### Modifié

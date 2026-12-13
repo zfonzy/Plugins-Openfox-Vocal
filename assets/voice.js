@@ -39,6 +39,7 @@
     toggleStt: document.getElementById('toggle-stt'),
     toggleTts: document.getElementById('toggle-tts'),
     toggleConv: document.getElementById('toggle-conv'),
+    toggleMode: document.getElementById('toggle-mode'),
   }
 
   const state = {
@@ -96,6 +97,8 @@
     els.toggleStt.setAttribute('aria-pressed', String(state.sttEnabled))
     els.toggleTts.setAttribute('aria-pressed', String(state.ttsEnabled))
     els.toggleConv.setAttribute('aria-pressed', String(state.conversation))
+    els.toggleMode.setAttribute('aria-pressed', String(config.readMode === 'full'))
+    els.toggleMode.textContent = config.readMode === 'full' ? 'Complet' : 'Court'
     els.mic.disabled = !state.sttEnabled
     els.mic.title = state.sttEnabled ? 'Dicter (Ctrl+Shift+Espace)' : 'Dictée désactivée'
     els.read.disabled = !state.ttsEnabled
@@ -324,6 +327,23 @@
       }
     } catch (error) {
       setStatus('Basculement impossible', true)
+    }
+  }
+
+  async function toggleMode() {
+    const next = config.readMode === 'full' ? 'summary' : 'full'
+    try {
+      const response = await api(`/api/plugins/${PLUGIN_ID}/settings?scope=global`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ values: { serviceUrl: config.service, readMode: next }, scope: 'global' }),
+      })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      config.readMode = next
+      applyToggles()
+      setStatus(next === 'full' ? 'Lecture : réponse complète' : 'Lecture : réponse courte')
+    } catch (error) {
+      setStatus('Réglage impossible', true)
     }
   }
 
@@ -1004,6 +1024,10 @@
 
   els.toggleConv.addEventListener('click', function () {
     void toggleModule('conversation')
+  })
+
+  els.toggleMode.addEventListener('click', function () {
+    void toggleMode()
   })
 
   function firstGesture() {

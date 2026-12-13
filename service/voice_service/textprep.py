@@ -157,6 +157,7 @@ def _render_table(rows: list[str], options: SpeechOptions) -> str:
 
 def markdown_to_speech(markdown: str, options: SpeechOptions | None = None) -> str:
     opts = options or SpeechOptions()
+    markdown = strip_spoken_summary(markdown)
     lines = markdown.replace("\r\n", "\n").split("\n")
     blocks: list[str] = []
     index = 0
@@ -270,9 +271,15 @@ def plain_to_speech(text: str, options: SpeechOptions | None = None) -> str:
     return _sentence(cleaned)
 
 
+def _summary_patterns(tag: str = "say") -> tuple[re.Pattern[str], re.Pattern[str]]:
+    comment = re.compile(rf"<!--\s*{tag}\s*:\s*(.*?)-->", re.DOTALL | re.IGNORECASE)
+    tag_pattern = re.compile(rf"<{tag}>(.*?)</{tag}>", re.DOTALL | re.IGNORECASE)
+    return comment, tag_pattern
+
+
 def extract_spoken_summary(markdown: str, tag: str = "say") -> str | None:
-    pattern = re.compile(rf"<{tag}>(.*?)</{tag}>", re.DOTALL | re.IGNORECASE)
-    match = pattern.search(markdown)
+    comment, tag_pattern = _summary_patterns(tag)
+    match = comment.search(markdown) or tag_pattern.search(markdown)
     if not match:
         return None
     summary = re.sub(r"\s+", " ", match.group(1)).strip()
@@ -280,6 +287,6 @@ def extract_spoken_summary(markdown: str, tag: str = "say") -> str | None:
 
 
 def strip_spoken_summary(markdown: str, tag: str = "say") -> str:
-    pattern = re.compile(rf"<{tag}>.*?</{tag}>", re.DOTALL | re.IGNORECASE)
-    cleaned = pattern.sub("", markdown)
+    comment, tag_pattern = _summary_patterns(tag)
+    cleaned = tag_pattern.sub("", comment.sub("", markdown))
     return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
