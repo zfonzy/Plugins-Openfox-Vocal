@@ -965,6 +965,10 @@
       state.spoken = { id: last.id, length: content.length }
       state.awaitingReply = false
       if (config.readReplies && state.ttsEnabled) {
+        setStatus('Réponse affichée · lecture dans un instant')
+        await new Promise(function (resolve) {
+          setTimeout(resolve, 1500)
+        })
         await speakReply(content)
       } else if (state.conversation) {
         scheduleListen(600)
