@@ -17,7 +17,7 @@ export interface VoiceSettings {
 
 export const DEFAULT_SETTINGS: VoiceSettings = {
   serviceUrl: 'http://127.0.0.1:8791',
-  assetBase: '/api/plugins/openfox-voice',
+  assetBase: '/api/plugins/openfox-voice/assets',
   language: 'fr',
   voice: 'piper-siwis',
   speed: 1,
@@ -48,7 +48,8 @@ export function normalizeBaseUrl(raw: unknown): string {
 
 function normalizeAssetBase(raw: unknown): string {
   if (typeof raw !== 'string' || !raw.trim()) return DEFAULT_SETTINGS.assetBase
-  return raw.trim().replace(/\/+$/, '').replace(/\/assets$/, '')
+  const base = raw.trim().replace(/\/+$/, '')
+  return base.endsWith('/assets') ? base : `${base}/assets`
 }
 
 export function normalizeSettings(raw: Record<string, unknown> | undefined): VoiceSettings {

@@ -91,7 +91,7 @@ Après une mise à jour des sources, recharge le plugin OpenFox pour enregistrer
 | Réglage | Défaut | Rôle |
 | --- | --- | --- |
 | `serviceUrl` | `http://127.0.0.1:8791` | adresse du service Python |
-| `assetBase` | `/api/plugins/openfox-voice` | base des assets du plugin |
+| `assetBase` | `/api/plugins/openfox-voice/assets` | préfixe HTTP des assets du plugin |
 | `language` | `fr` | langue de dictée (`fr`, `en`, `auto`) |
 | `voice` | `piper-siwis` | voix de synthèse |
 | `speed` | `1` | vitesse de lecture |

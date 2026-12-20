@@ -117,6 +117,7 @@ assert.equal(registrations.transforms.length, 0, 'no prompt transform registered
 const frame = registrations.rpc.get('voice.frame')({ sessionId: 'session-42' }, {})
 assert.equal(frame.content.type, 'iframe')
 assert.ok(frame.content.url.includes('session=session-42'), 'frame url carries the session id')
+assert.ok(frame.content.url.startsWith('/api/plugins/openfox-voice/assets/assets/voice.html?'), 'frame uses the real asset route')
 
 const settings = registrations.rpc.get('voice.settings')({}, {})
 assert.equal(settings.serviceUrl, 'http://127.0.0.1:8791')

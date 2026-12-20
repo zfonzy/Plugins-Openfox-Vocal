@@ -1,6 +1,6 @@
 {
   "serviceUrl": "http://127.0.0.1:8791",
-  "assetBase": "/api/plugins/openfox-voice",
+  "assetBase": "/api/plugins/openfox-voice/assets",
   "language": "fr",
   "voice": "piper-siwis",
   "speed": 1,

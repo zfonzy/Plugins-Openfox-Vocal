@@ -28,7 +28,7 @@ describe('normalizeSettings', () => {
   it('applies the simplified defaults', () => {
     const settings = normalizeSettings({})
     expect(settings.serviceUrl).toBe('http://127.0.0.1:8791')
-    expect(settings.assetBase).toBe('/api/plugins/openfox-voice')
+    expect(settings.assetBase).toBe('/api/plugins/openfox-voice/assets')
     expect(settings.readReplies).toBe(true)
     expect(settings.readCode).toBe(false)
     expect(settings).not.toHaveProperty('wakeWord')
@@ -43,7 +43,8 @@ describe('normalizeSettings', () => {
   })
 
   it('normalizes legacy asset base paths', () => {
-    expect(normalizeSettings({ assetBase: '/api/plugins/openfox-voice/assets/' }).assetBase).toBe('/api/plugins/openfox-voice')
+    expect(normalizeSettings({ assetBase: '/api/plugins/openfox-voice/assets/' }).assetBase).toBe('/api/plugins/openfox-voice/assets')
+    expect(normalizeSettings({ assetBase: '/api/plugins/openfox-voice' }).assetBase).toBe('/api/plugins/openfox-voice/assets')
   })
 })
 
@@ -62,7 +63,7 @@ describe('buildFrameUrl', () => {
       silenceMs: 700,
       maxSeconds: 30,
     })
-    expect(url.startsWith('/api/plugins/openfox-voice/assets/voice.html?')).toBe(true)
+    expect(url.startsWith('/api/plugins/openfox-voice/assets/assets/voice.html?')).toBe(true)
     const query = new URLSearchParams(url.split('?')[1])
     expect(query.get('session')).toBe('abc-123')
     expect(query.get('read')).toBe('1')

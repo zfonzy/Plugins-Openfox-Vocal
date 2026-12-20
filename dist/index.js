@@ -120,8 +120,9 @@ function buildFrameUrl(options) {
     conv: options.conversation ? "1" : "0",
     plugin: options.pluginEnabled === false ? "0" : "1"
   });
-  const base = options.assetBase.replace(/\/+$/, "").replace(/\/assets$/, "");
-  return `${base}/assets/voice.html?${params.toString()}`;
+  const base = options.assetBase.replace(/\/+$/, "");
+  const assetPath = base.endsWith("/assets") ? base : `${base}/assets`;
+  return `${assetPath}/assets/voice.html?${params.toString()}`;
 }
 function standbyTurn() {
   return { phase: "standby", micOpen: true, synthesisAllowed: true };
@@ -137,7 +138,7 @@ function advanceTurn(turn, event) {
 // src/settings.ts
 var DEFAULT_SETTINGS = {
   serviceUrl: "http://127.0.0.1:8791",
-  assetBase: "/api/plugins/openfox-voice",
+  assetBase: "/api/plugins/openfox-voice/assets",
   language: "fr",
   voice: "piper-siwis",
   speed: 1,
@@ -164,7 +165,8 @@ function normalizeBaseUrl(raw) {
 }
 function normalizeAssetBase(raw) {
   if (typeof raw !== "string" || !raw.trim()) return DEFAULT_SETTINGS.assetBase;
-  return raw.trim().replace(/\/+$/, "").replace(/\/assets$/, "");
+  const base = raw.trim().replace(/\/+$/, "");
+  return base.endsWith("/assets") ? base : `${base}/assets`;
 }
 function normalizeSettings(raw) {
   const values = raw ?? {};
