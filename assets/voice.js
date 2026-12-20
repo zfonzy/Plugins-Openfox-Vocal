@@ -862,7 +862,7 @@
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ values: { voice: config.voice }, scope: 'global' }),
-    }).then(() => rpc('voice.settingsChanged', {})).catch(() => undefined)
+    }).then(() => rpc('voice.settingsChanged', { settings: Object.assign({}, config, { voice: config.voice }) })).catch(() => undefined)
   })
 
   const unlock = () => unlockAudio()

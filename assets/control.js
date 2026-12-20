@@ -179,7 +179,7 @@
         body: JSON.stringify({ values, scope: 'global' }),
       })
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      await rpc('voice.settingsChanged', {})
+      await rpc('voice.settingsChanged', { settings: Object.assign({}, state.settings, values) })
       els.saveState.textContent = 'Enregistré'
       state.settings = Object.assign({}, state.settings, values)
     } catch (error) {

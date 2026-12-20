@@ -463,11 +463,12 @@ async function renderSpeech(serviceUrl, text, readCode) {
 function register(registry) {
   const logger = registry.context.logger;
   const store = registry.context.storage;
-  const readSettings = () => registry.context.settings("global");
+  const initialSettings = currentSettings(() => registry.context.settings("global"));
+  let cachedSettings = initialSettings;
+  const getSettings = () => cachedSettings;
   const publish = registry.context.publish.bind(registry.context);
   const notify = registry.context.notify.bind(registry.context);
   const version = registry.context.version;
-  const getSettings = () => currentSettings(readSettings);
   let turn = standbyTurn();
   registry.registerSettings(settingsSchema);
   for (const asset of [
@@ -506,7 +507,10 @@ function register(registry) {
     logger.info("Voice toggle updated", { target, value });
     return toggles;
   });
-  registry.registerRpc("voice.settingsChanged", () => {
+  registry.registerRpc("voice.settingsChanged", (params) => {
+    if (params.settings && typeof params.settings === "object") {
+      cachedSettings = normalizeSettings(params.settings);
+    }
     publishState();
     return { ok: true, settings: getSettings() };
   });
@@ -517,9 +521,9 @@ function register(registry) {
     }
     return turn;
   });
-  registry.registerRpc("voice.submit", async (params) => {
+  registry.registerRpc("voice.submit", async (params, context) => {
     const phrase = prepareUserUtterance(typeof params.text === "string" ? params.text : "");
-    const sessionId = sessionIdFrom(params);
+    const sessionId = sessionIdFrom(params, context);
     const utteranceId = typeof params.utteranceId === "string" && params.utteranceId ? params.utteranceId : "";
     if (!phrase) return { ok: false, error: "vide", text: "" };
     if (!utteranceId) return { ok: false, error: "utterance", text: phrase };
@@ -533,19 +537,19 @@ function register(registry) {
     });
   });
   registry.registerRpc("voice.stop", (params, context) => {
-    const sessionId = sessionIdFrom(params);
+    const sessionId = sessionIdFrom(params, context);
     replyBus.suppress(sessionId);
     turn = standbyTurn();
     return { ok: true, taskCancelled: false };
   });
   registry.registerRpc("voice.resumeReplies", (params, context) => {
-    const sessionId = sessionIdFrom(params);
+    const sessionId = sessionIdFrom(params, context);
     const at = typeof params.at === "number" ? params.at : Date.now();
     replyBus.resume(sessionId, at);
     return { ok: true };
   });
   registry.registerRpc("voice.replies", (params, context) => {
-    const sessionId = sessionIdFrom(params);
+    const sessionId = sessionIdFrom(params, context);
     return replyBus.drain(
       sessionId,
       Number(params.since ?? 0),
@@ -615,7 +619,7 @@ function register(registry) {
   });
   registry.registerRpc("voice.frame", (params, context) => {
     const settings = getSettings();
-    const sessionId = sessionIdFrom(params);
+    const sessionId = sessionIdFrom(params, context);
     if (!sessionId) {
       const node2 = {
         type: "callout",

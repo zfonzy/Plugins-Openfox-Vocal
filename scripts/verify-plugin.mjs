@@ -120,10 +120,15 @@ assert.ok(registrations.hooks.has('message.created'), 'message hook registered')
 
 assert.equal(registrations.transforms.length, 0, 'no prompt transform registered')
 
-const frame = registrations.rpc.get('voice.frame')({ sessionId: 'session-42' }, {})
+const frame = registrations.rpc.get('voice.frame')({ contributionId: 'voice-bar' }, { sessionId: 'session-42', workdir: '/tmp' })
 assert.equal(frame.content.type, 'iframe')
 assert.ok(frame.content.url.includes('session=session-42'), 'frame url carries the session id')
 assert.ok(frame.content.url.startsWith('/api/plugins/openfox-voice/assets/assets/voice.html?'), 'frame uses the real asset route')
+
+const changedSettings = await registrations.rpc.get('voice.settingsChanged')({
+  settings: { serviceUrl: 'http://127.0.0.1:8791', assetBase: '/api/plugins/openfox-voice/assets', voice: 'estelle' },
+}, {})
+assert.equal(changedSettings.settings.voice, 'estelle', 'settings cache updates without registry.context')
 
 const settings = registrations.rpc.get('voice.settings')({}, {})
 assert.equal(settings.serviceUrl, 'http://127.0.0.1:8791')

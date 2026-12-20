@@ -66,11 +66,12 @@ async function renderSpeech(serviceUrl: string, text: string, readCode: boolean)
 export function register(registry: PluginRegistry): void {
   const logger = registry.context.logger
   const store = registry.context.storage
-  const readSettings = (): Record<string, unknown> => registry.context.settings('global') as Record<string, unknown>
+  const initialSettings = currentSettings(() => registry.context.settings('global') as Record<string, unknown>)
+  let cachedSettings = initialSettings
+  const getSettings = (): VoiceSettings => cachedSettings
   const publish = registry.context.publish.bind(registry.context)
   const notify = registry.context.notify.bind(registry.context)
   const version = registry.context.version
-  const getSettings = (): VoiceSettings => currentSettings(readSettings)
   let turn: VoiceTurn = standbyTurn()
 
   registry.registerSettings(settingsSchema)
@@ -115,7 +116,10 @@ export function register(registry: PluginRegistry): void {
     return toggles
   })
 
-  registry.registerRpc('voice.settingsChanged', () => {
+  registry.registerRpc('voice.settingsChanged', (params) => {
+    if (params.settings && typeof params.settings === 'object') {
+      cachedSettings = normalizeSettings(params.settings as Record<string, unknown>)
+    }
     publishState()
     return { ok: true, settings: getSettings() }
   })
@@ -128,9 +132,9 @@ export function register(registry: PluginRegistry): void {
     return turn
   })
 
-  registry.registerRpc('voice.submit', async (params) => {
+  registry.registerRpc('voice.submit', async (params, context) => {
     const phrase = prepareUserUtterance(typeof params.text === 'string' ? params.text : '')
-    const sessionId = sessionIdFrom(params)
+    const sessionId = sessionIdFrom(params, context)
     const utteranceId = typeof params.utteranceId === 'string' && params.utteranceId
       ? params.utteranceId
       : ''
@@ -147,21 +151,21 @@ export function register(registry: PluginRegistry): void {
   })
 
   registry.registerRpc('voice.stop', (params, context) => {
-    const sessionId = sessionIdFrom(params)
+    const sessionId = sessionIdFrom(params, context)
     replyBus.suppress(sessionId)
     turn = standbyTurn()
     return { ok: true, taskCancelled: false }
   })
 
   registry.registerRpc('voice.resumeReplies', (params, context) => {
-    const sessionId = sessionIdFrom(params)
+    const sessionId = sessionIdFrom(params, context)
     const at = typeof params.at === 'number' ? params.at : Date.now()
     replyBus.resume(sessionId, at)
     return { ok: true }
   })
 
   registry.registerRpc('voice.replies', (params, context) => {
-    const sessionId = sessionIdFrom(params)
+    const sessionId = sessionIdFrom(params, context)
     return replyBus.drain(
       sessionId,
       Number(params.since ?? 0),
@@ -242,7 +246,7 @@ export function register(registry: PluginRegistry): void {
 
   registry.registerRpc('voice.frame', (params, context) => {
     const settings = getSettings()
-    const sessionId = sessionIdFrom(params)
+    const sessionId = sessionIdFrom(params, context)
     if (!sessionId) {
       const node: DeclarativeNode = {
         type: 'callout',
