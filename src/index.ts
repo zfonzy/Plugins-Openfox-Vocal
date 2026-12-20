@@ -8,23 +8,34 @@ import type {
   PluginRegistry,
 } from 'openfox/plugin'
 
-import { buildProgressLine, describeToolCallPast, progressPhrase } from './progress.js'
+import { buildProgressLine, canSpeakProgress, describeToolCallPast, progressPhrase } from './progress.js'
 import {
   isLocalServiceUrl,
   readToggles,
   runServiceAction,
+  setPluginRunning,
   toggleValue,
   writeToggle,
   type ServiceAction,
   type ToggleTarget,
 } from './control.js'
-import { buildFrameUrl, fetchHealth } from './service.js'
+import { advanceTurn, buildFrameUrl, fetchHealth, standbyTurn, type VoiceTurn, type VoiceTurnEvent } from './service.js'
 import { DEFAULT_SETTINGS, normalizeSettings, settingsSchema, type VoiceSettings } from './settings.js'
-import { SPOKEN_SUMMARY_INSTRUCTION, summarizeForSpeech } from './spoken.js'
+import { readFile, writeFile } from 'node:fs/promises'
+
+import {
+  SPOKEN_SUMMARY_INSTRUCTION,
+  gateUtterance,
+  isEchoOfSpoken,
+  prepareUserUtterance,
+  speechForReply,
+  summarizeForSpeech,
+} from './spoken.js'
 
 interface ProgressEntry {
   id: number
   text: string
+  spoken?: string
   at: number
 }
 
@@ -39,13 +50,19 @@ function currentSettings(registry: PluginRegistry): VoiceSettings {
   try {
     return normalizeSettings(registry.context.settings('global') as Record<string, unknown>)
   } catch {
-    return DEFAULT_SETTINGS
+    return { ...DEFAULT_SETTINGS }
   }
+}
+
+function applyWakeOverride(settings: VoiceSettings, stored: unknown): VoiceSettings {
+  if (stored === true || stored === 'true') return { ...settings, wakeWordEnabled: true }
+  if (stored === false || stored === 'false') return { ...settings, wakeWordEnabled: false }
+  return settings
 }
 
 function pushProgress(text: string): void {
   const phrase = progressPhrase(text)
-  if (!phrase) return
+  if (!phrase || /terminé,\s*je te lis la réponse/i.test(phrase) || /system\s*prompt/i.test(phrase)) return
   progressCursor += 1
   progressQueue.push({ id: progressCursor, text: phrase, at: Date.now() })
   while (progressQueue.length > 25) progressQueue.shift()
@@ -54,6 +71,8 @@ function pushProgress(text: string): void {
 export function register(registry: PluginRegistry): void {
   const logger = registry.context.logger
   const store = registry.context.storage
+  let turn: VoiceTurn = standbyTurn()
+  const effectiveSettings = (): VoiceSettings => applyWakeOverride(currentSettings(registry), store.get('wakeWordEnabled'))
 
   registry.registerSettings(settingsSchema)
   registry.registerAsset('assets/voice.html')
@@ -63,10 +82,10 @@ export function register(registry: PluginRegistry): void {
   registry.registerAsset('assets/control.js')
   registry.registerAsset('assets/control.css')
 
-  registry.registerRpc('voice.settings', () => currentSettings(registry))
+  registry.registerRpc('voice.settings', () => effectiveSettings())
 
   registry.registerRpc('voice.state', async () => {
-    const settings = currentSettings(registry)
+    const settings = effectiveSettings()
     const toggles = readToggles(store)
     const health = await fetchHealth(settings.serviceUrl)
     return { ...toggles, settings, health }
@@ -74,7 +93,7 @@ export function register(registry: PluginRegistry): void {
 
   registry.registerRpc('voice.setToggle', (params) => {
     const raw = String(params.target ?? 'stt')
-    const target: ToggleTarget = raw === 'tts' || raw === 'conversation' ? raw : 'stt'
+    const target: ToggleTarget = raw === 'tts' || raw === 'conversation' || raw === 'plugin' ? raw : 'stt'
     const current = readToggles(store)
     const flip = params.value === 'toggle'
     const requested = params.value !== false && params.value !== 'false'
@@ -86,7 +105,126 @@ export function register(registry: PluginRegistry): void {
 
   registry.registerRpc('voice.replies', (params) => {
     const since = Number(params.since ?? 0)
-    return { items: replyQueue.filter((entry) => entry.id > since), cursor: replyCursor }
+    const pluginOn = readToggles(store).pluginEnabled
+    return {
+      items: pluginOn ? replyQueue.filter((entry) => entry.id > since) : [],
+      cursor: replyCursor,
+    }
+  })
+
+  registry.registerRpc('voice.prepareSpeech', (params) => {
+    const settings = currentSettings(registry)
+    const raw = typeof params.text === 'string' ? params.text : ''
+    const text = speechForReply(raw, settings.replyTailLines)
+    return { text }
+  })
+
+  registry.registerRpc('voice.echo', (params) => {
+    const settings = currentSettings(registry)
+    const text = prepareUserUtterance(typeof params.text === 'string' ? params.text : '')
+    if (!text || !settings.echoTranscript || !readToggles(store).pluginEnabled) return { text: '', speak: false }
+    return { text, speak: true }
+  })
+
+  registry.registerRpc('voice.setWakeFilter', async (params) => {
+    const enabled = params.value === true || params.value === 'true' || params.value === '1'
+    store.set('wakeWordEnabled', enabled)
+    const voiceConfigPath = new URL('../config/voice.json', import.meta.url)
+    const raw = JSON.parse(await readFile(voiceConfigPath, 'utf8')) as Record<string, unknown>
+    raw.wakeWord = 'fox'
+    raw.wakeWordEnabled = enabled
+    await writeFile(voiceConfigPath, `${JSON.stringify(raw, null, 2)}\n`)
+    await fetch('http://127.0.0.1:10369/api/plugins/openfox-voice/settings', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ values: { wakeWordEnabled: enabled, wakeWord: 'fox' } }),
+    }).catch(() => undefined)
+    logger.info('Wake filter updated', { enabled })
+    return { wakeWordEnabled: enabled, wakeWord: 'fox' }
+  })
+
+  registry.registerRpc('voice.turn', (params) => {
+    const event = String(params.event ?? '') as VoiceTurnEvent
+    if (event === 'capture' || event === 'reply' || event === 'speak' || event === 'speak-end' || event === 'stop' || event === 'error') {
+      turn = advanceTurn(turn, event)
+    }
+    return turn
+  })
+
+  registry.registerRpc('voice.submit', async (params, context) => {
+    const settings = effectiveSettings()
+    const phrase = gateUtterance(
+      typeof params.text === 'string' ? params.text : '',
+      settings.wakeWordEnabled,
+      settings.wakeWord,
+    )
+    const sessionId =
+      (typeof params.sessionId === 'string' && params.sessionId) ||
+      (typeof context?.sessionId === 'string' ? context.sessionId : '')
+    if (!phrase) return { ok: false, error: settings.wakeWordEnabled ? 'filtre' : 'vide' }
+    const spokenText = store.get('lastSpoken.text')
+    const spokenAt = store.get('lastSpoken.at')
+    if (
+      typeof spokenText === 'string' &&
+      typeof spokenAt === 'number' &&
+      Date.now() - spokenAt < 15000 &&
+      isEchoOfSpoken(phrase, spokenText)
+    ) {
+      logger.info('Voice transcript dropped as echo', { chars: phrase.length })
+      return { ok: false, error: 'echo', text: phrase }
+    }
+    const sentText = store.get('lastSubmit.text')
+    const sentAt = store.get('lastSubmit.at')
+    if (
+      typeof sentText === 'string' &&
+      typeof sentAt === 'number' &&
+      Date.now() - sentAt < 8000 &&
+      isEchoOfSpoken(phrase, sentText)
+    ) {
+      logger.info('Voice transcript dropped as duplicate', { chars: phrase.length })
+      return { ok: false, error: 'doublon', text: phrase }
+    }
+    if (!readToggles(store).pluginEnabled) return { ok: false, error: 'arrêté' }
+    if (!sessionId) return { ok: false, error: 'session' }
+    turn = advanceTurn(turn, 'capture')
+    store.set('lastSubmit.text', phrase)
+    store.set('lastSubmit.at', Date.now())
+    try {
+      const response = await fetch(`http://127.0.0.1:10369/api/sessions/${encodeURIComponent(sessionId)}/message`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ content: phrase }),
+      })
+      if (!response.ok) {
+        turn = advanceTurn(turn, 'error')
+        logger.info('Voice transcript rejected', { sessionId, chars: phrase.length, status: response.status })
+        return { ok: false, status: response.status, text: phrase }
+      }
+      logger.info('Voice transcript sent', { sessionId, chars: phrase.length, status: response.status })
+      return { ok: true, status: response.status, text: phrase }
+    } catch (error) {
+      turn = advanceTurn(turn, 'error')
+      logger.warn('Voice transcript failed', { sessionId, error: String(error) })
+      return { ok: false, error: 'echec', text: phrase }
+    }
+  })
+
+  registry.registerRpc('voice.plugin', async (params) => {
+    const settings = currentSettings(registry)
+    const action = String(params.action ?? 'status')
+    let service = { ok: true, output: '' }
+    if (action === 'stop') {
+      setPluginRunning(store, false)
+      if (isLocalServiceUrl(settings.serviceUrl)) service = await runServiceAction('stop')
+    } else if (action === 'start') {
+      setPluginRunning(store, true)
+      if (isLocalServiceUrl(settings.serviceUrl)) service = await runServiceAction('start')
+    } else if (action === 'restart') {
+      setPluginRunning(store, true)
+      if (isLocalServiceUrl(settings.serviceUrl)) service = await runServiceAction('restart')
+    }
+    logger.info('Voice plugin power', { action, serviceOk: service.ok })
+    return { action, ok: service.ok, output: service.output, ...readToggles(store) }
   })
 
   registry.registerRpc('voice.recordSpoken', (params) => {
@@ -150,7 +288,7 @@ export function register(registry: PluginRegistry): void {
   })
 
   registry.registerRpc('voice.frame', (params, context) => {
-    const settings = currentSettings(registry)
+    const settings = effectiveSettings()
     const sessionId =
       (typeof context?.sessionId === 'string' && context.sessionId) ||
       (typeof params.sessionId === 'string' ? params.sessionId : '')
@@ -180,14 +318,17 @@ export function register(registry: PluginRegistry): void {
         hotkey: settings.hotkey,
         inputDevice: settings.inputDevice,
         sensitivity: settings.sensitivity,
-        wakeWord: settings.wakeWord,
         silenceMs: settings.silenceMs,
         maxSeconds: settings.maxSeconds,
-        sttEnabled: toggles.sttEnabled,
-        ttsEnabled: toggles.ttsEnabled,
-        conversation: toggles.conversation,
+        sttEnabled: toggles.pluginEnabled && toggles.sttEnabled,
+        ttsEnabled: toggles.pluginEnabled && toggles.ttsEnabled,
+        conversation: toggles.pluginEnabled && toggles.conversation,
+        pluginEnabled: toggles.pluginEnabled,
+        echoTranscript: settings.echoTranscript,
+        replyTailLines: settings.replyTailLines,
+        wakeWordEnabled: settings.wakeWordEnabled,
       }),
-      height: 40,
+      height: 68,
       width: '100%',
     }
     return { content: node }
@@ -277,7 +418,7 @@ export function register(registry: PluginRegistry): void {
             type: 'text',
             text: {
               en: 'Dictation sends microphone audio to the local service (faster-whisper). Replies are read by Kokoro, either through the spoken summary written by the model or the full rendered reply.',
-              fr: 'La dictée envoie l’audio du micro au service local (faster-whisper). Les réponses sont lues par Kokoro, soit via le résumé parlé écrit par le modèle, soit via la réponse intégrale rendue.',
+              fr: 'Bouton reconnaissance : la veille capte la phrase, l’affiche, la dit, puis l’envoie au modèle. Bouton synthèse : seules les dernières lignes de la réponse finale sont lues, sans code ni section pensée. Bouton arrêt : coupe le plugin, un second clic le relance.',
             },
             muted: true,
           },
@@ -288,7 +429,8 @@ export function register(registry: PluginRegistry): void {
 
   registry.registerHook('tool.completed', (payload: PluginHookPayload) => {
     const settings = currentSettings(registry)
-    if (!settings.progressNotes || !readToggles(store).ttsEnabled) return
+    const toggles = readToggles(store)
+    if (!canSpeakProgress(toggles.pluginEnabled, settings.progressNotes, toggles.ttsEnabled)) return
     const line = buildProgressLine(payload.data)
     if (line) pushProgress(line)
     const toolName = typeof payload.data?.toolName === 'string' ? payload.data.toolName : ''
@@ -310,21 +452,18 @@ export function register(registry: PluginRegistry): void {
       .map((segment) => String(segment.content))
       .join('\n')
       .trim()
-    if (!text) return
+    const role = typeof data.role === 'string' ? data.role : ''
+    if (role && role !== 'assistant') return
+    if (!text || !readToggles(store).pluginEnabled) return
+    const spoken = speechForReply(text, currentSettings(registry).replyTailLines)
+    if (!spoken) return
     replyCursor += 1
-    replyQueue.push({ id: replyCursor, text, at: Date.now() })
+    replyQueue.push({ id: replyCursor, text, spoken, at: Date.now() })
     while (replyQueue.length > 10) replyQueue.shift()
   })
 
   registry.registerHook('turn.completed', () => {
-    const settings = currentSettings(registry)
-    if (!settings.progressNotes || !readToggles(store).ttsEnabled) return
-    if (recentActions.length > 0) {
-      pushProgress(`Terminé : ${recentActions.join(', ')}`)
-      recentActions.length = 0
-    } else {
-      pushProgress('Terminé, je te lis la réponse')
-    }
+    recentActions.length = 0
   })
 
   registry.registerHook('session.created', () => {
@@ -341,7 +480,8 @@ export function register(registry: PluginRegistry): void {
       context: PluginMessageTransformContext,
     ): PluginMessageTransformResult {
       const settings = currentSettings(registry)
-      if (!settings.readReplies || settings.readMode !== 'summary' || !readToggles(store).ttsEnabled) {
+      const toggles = readToggles(store)
+      if (!toggles.pluginEnabled || !settings.readReplies || settings.readMode !== 'summary' || !toggles.ttsEnabled) {
         return { messages }
       }
       const alreadyPresent = context.systemPrompt.includes('<!-- say:')

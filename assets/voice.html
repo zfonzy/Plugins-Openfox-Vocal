@@ -8,28 +8,59 @@
   </head>
   <body>
     <div class="bar" id="bar">
-      <button id="mic" class="icon" aria-pressed="false" title="Reconnaissance vocale : activer / désactiver" aria-label="Reconnaissance vocale">
+      <button id="mic" class="icon chip" aria-pressed="false" title="Reconnaissance vocale : activer / désactiver" aria-label="Reconnaissance vocale">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <rect x="9" y="3" width="6" height="11" rx="3"></rect>
           <path d="M5 11a7 7 0 0 0 14 0" fill="none" stroke-width="2" stroke-linecap="round"></path>
           <path d="M12 18v3" fill="none" stroke-width="2" stroke-linecap="round"></path>
         </svg>
+        <span>Écoute</span>
       </button>
-      <div class="meter" id="meter" aria-hidden="true"></div>
-      <div class="timer" id="timer" hidden><i class="rec"></i><span id="timer-value">0:00</span></div>
-      <div class="level" id="level" title="Niveau micro / seuil de détection">0.000</div>
-      <div class="status" id="status">Prêt</div>
-      <div class="spacer"></div>
-      <button id="speaker" class="icon" data-off="0" title="Synthèse vocale : activer / désactiver" aria-label="Synthèse vocale">
-        <svg class="on" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M4 9v6h3l5 4V5L7 9H4z"></path>
-          <path d="M16 8a5 5 0 0 1 0 8" fill="none" stroke-width="2" stroke-linecap="round"></path>
-        </svg>
-        <svg class="off" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M4 9v6h3l5 4V5L7 9H4z"></path>
-          <path d="M16 9l4 6M20 9l-4 6" fill="none" stroke-width="2" stroke-linecap="round"></path>
-        </svg>
-      </button>
+
+      <div class="readout">
+        <div class="status" id="status">Prêt</div>
+        <div id="waveform" class="waveform" aria-hidden="true">
+          <div id="wave-mic" class="wave-half"></div>
+          <div id="wave-tts" class="wave-half"></div>
+        </div>
+        <div class="meta">
+          <span id="mic-lock" class="lock" hidden>Micro coupé</span>
+          <div class="timer" id="timer" hidden><i class="rec"></i><span id="timer-value">0:00</span></div>
+          <div class="level" id="level" title="Niveau micro / seuil de détection">0.000</div>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button id="fox" class="icon chip word" data-off="1" aria-pressed="false" title="Filtre fox désactivé — toute phrase est envoyée" aria-label="Filtre du mot fox">Fox</button>
+        <button id="speaker" class="icon chip" data-off="0" title="Synthèse vocale : activer / désactiver" aria-label="Synthèse vocale">
+          <svg class="on" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 9v6h3l5 4V5L7 9H4z"></path>
+            <path d="M16 8a5 5 0 0 1 0 8" fill="none" stroke-width="2" stroke-linecap="round"></path>
+          </svg>
+          <svg class="off" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 9v6h3l5 4V5L7 9H4z"></path>
+            <path d="M16 9l4 6M20 9l-4 6" fill="none" stroke-width="2" stroke-linecap="round"></path>
+          </svg>
+          <span class="on">Voix</span>
+          <span class="off">Muet</span>
+        </button>
+        <select id="voice-select" class="voice-select" title="Voix de synthèse" aria-label="Sélecteur de voix">
+          <option value="piper-siwis">Piper Siwis</option>
+          <option value="estelle">Pocket Estelle</option>
+          <option value="louis">Canora Louis</option>
+        </select>
+        <button id="power" class="icon chip stop" data-off="0" title="Arrêter le plugin" aria-label="Arrêt ou relancement du plugin">
+          <svg class="on" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 3v8" fill="none" stroke-width="2" stroke-linecap="round"></path>
+            <path d="M7 6a7 7 0 1 0 10 0" fill="none" stroke-width="2" stroke-linecap="round"></path>
+          </svg>
+          <svg class="off" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M9 7l8 5-8 5V7z"></path>
+          </svg>
+          <span class="on">Arrêt</span>
+          <span class="off">Relancer</span>
+        </button>
+      </div>
     </div>
     <script src="voice.js"></script>
   </body>

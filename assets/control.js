@@ -163,7 +163,7 @@
     const values = {
       inputDevice: els.mic.value || '',
       sensitivity: Number(els.sens.value) || 1,
-      voice: els.voice.value.trim() || 'ff_siwis',
+      voice: els.voice.value.trim() || 'piper-siwis',
       speed: Number(els.speed.value) || 1,
       readMode: els.readMode.value,
       autoSend: els.autoSend.value === '1',

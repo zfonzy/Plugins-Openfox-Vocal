@@ -6,10 +6,10 @@
     sessionId: params.get('session') || '',
     service: (params.get('service') || 'http://127.0.0.1:8791').replace(/\/+$/, ''),
     language: params.get('language') || 'fr',
-    voice: params.get('voice') || 'ff_siwis',
+    voice: params.get('voice') || 'piper-siwis',
     speed: Number(params.get('speed') || '1') || 1,
     autoSend: params.get('autosend') === '1',
-    readReplies: params.get('read') === '1',
+    readReplies: params.get('read') !== '0',
     readMode: params.get('readmode') === 'full' ? 'full' : 'summary',
     readCode: params.get('readcode') === '1',
     progressNotes: params.get('progress') === '1',
@@ -20,8 +20,11 @@
     ttsEnabled: params.get('tts') !== '0',
     conversation: params.get('conv') === '1',
     sensitivity: params.get('sens') || '1',
-    wakeWord: (params.get('wake') || '').toLowerCase(),
     inputDevice: params.get('mic') || '',
+    pluginEnabled: params.get('plugin') !== '0',
+    echoTranscript: params.get('echo') !== '0',
+    replyTailLines: Number(params.get('tail') || '4') || 4,
+    wakeWordEnabled: params.get('fox') === '1',
   }
 
   const TOKEN = window.localStorage.getItem('openfox_token') || ''
@@ -32,11 +35,30 @@
     bar: document.getElementById('bar'),
     mic: document.getElementById('mic'),
     meter: document.getElementById('meter'),
+    waveform: document.getElementById('waveform'),
+    waveMic: document.getElementById('wave-mic'),
+    waveTts: document.getElementById('wave-tts'),
     timer: document.getElementById('timer'),
     timerValue: document.getElementById('timer-value'),
     status: document.getElementById('status'),
     level: document.getElementById('level'),
     speaker: document.getElementById('speaker'),
+    power: document.getElementById('power'),
+    fox: document.getElementById('fox'),
+    lock: document.getElementById('mic-lock'),
+    voiceSelect: document.getElementById('voice-select'),
+  }
+
+  const VOICE_CHOICES = ['piper-siwis', 'estelle', 'louis']
+
+  function normalizeVoice(voice) {
+    if (voice === 'ff_siwis' || voice === 'siwis') return 'piper-siwis'
+    return VOICE_CHOICES.indexOf(voice) >= 0 ? voice : 'piper-siwis'
+  }
+
+  function syncVoiceSelect() {
+    if (!els.voiceSelect) return
+    els.voiceSelect.value = normalizeVoice(config.voice)
   }
 
   const state = {
@@ -62,10 +84,21 @@
     sttEnabled: true,
     ttsEnabled: true,
     conversation: false,
+    pluginEnabled: true,
+    wakeWordEnabled: false,
+    holdingTranscript: false,
     awaitingReply: false,
     replySince: null,
     spokenDomId: null,
     lastSentText: '',
+    lastSubmitAt: 0,
+    recentSpoken: [],
+    earsClosedUntil: 0,
+    ignoreCutoff: false,
+    discardTranscript: false,
+    phase: 'standby',
+    micOpen: true,
+    ttsAbort: null,
     paused: false,
     conversationTimer: null,
     wave: [],
@@ -83,15 +116,35 @@
     detecting: false,
     ring: [],
     buffer: [],
+    barge: false,
+    playbackPaused: false,
+    playbackOffset: 0,
+    playbackStartedAt: 0,
+    playbackBuffer: null,
+    playbackBlob: null,
+    currentSentence: null,
+    micMode: 'active',
+    echoGain: 0.35,
+    userOverTtsFrames: 0,
+    powerUnlockTimer: null,
+    powerLock: true,
+    serviceReady: false,
+    serviceDown: false,
   }
+
+  let ttsRmsNow = 0
 
   const WAVE_BARS = 24
   state.wave = new Array(WAVE_BARS).fill(0)
-  els.meter.innerHTML = new Array(WAVE_BARS).fill('<span></span>').join('')
+  window.addEventListener('resize', function () {
+    layoutWaveform(true)
+  })
 
   state.sttEnabled = config.sttEnabled
   state.ttsEnabled = config.ttsEnabled
   state.conversation = config.conversation
+  state.pluginEnabled = config.pluginEnabled
+  state.wakeWordEnabled = config.wakeWordEnabled
 
   function audioConstraints() {
     const base = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true }
@@ -113,6 +166,29 @@
     els.speaker.title = state.ttsEnabled
       ? 'Synthèse vocale active — cliquer pour couper'
       : 'Synthèse vocale coupée — cliquer pour activer'
+    if (els.power) {
+      els.power.dataset.off = state.pluginEnabled ? '0' : '1'
+      els.power.disabled = state.powerLock || (state.pluginEnabled ? !state.serviceReady : !state.serviceDown)
+      els.power.title = els.power.disabled
+        ? 'Service vocal en cours de changement'
+        : state.pluginEnabled
+          ? 'Arrêter le plugin'
+          : 'Relancer le plugin'
+    }
+    if (els.fox) {
+      els.fox.dataset.off = state.wakeWordEnabled ? '0' : '1'
+      els.fox.setAttribute('aria-pressed', String(state.wakeWordEnabled))
+      els.fox.title = state.wakeWordEnabled
+        ? 'Filtre fox actif — cliquer pour tout envoyer'
+        : 'Filtre fox désactivé — toute phrase est envoyée'
+    }
+    els.mic.disabled = !state.pluginEnabled
+    els.speaker.disabled = !state.pluginEnabled
+    if (!state.pluginEnabled) {
+      if (state.standby) stopStandby()
+      if (state.recording) void stopRecording(false)
+      if (state.speaking || state.queue.length > 0) stopPlayback()
+    }
     if (!state.sttEnabled && state.recording) void stopRecording(false)
     if (!state.ttsEnabled && (state.speaking || state.queue.length > 0)) stopPlayback()
     if (!state.conversation) {
@@ -125,20 +201,23 @@
     }
   }
 
-  function setToggles(sttEnabled, ttsEnabled, conversation) {
+  function setToggles(sttEnabled, ttsEnabled, conversation, pluginEnabled) {
     const nextConversation = conversation === undefined ? state.conversation : conversation
+    const nextPlugin = pluginEnabled === undefined ? state.pluginEnabled : pluginEnabled
     if (
       sttEnabled === state.sttEnabled &&
       ttsEnabled === state.ttsEnabled &&
-      nextConversation === state.conversation
+      nextConversation === state.conversation &&
+      nextPlugin === state.pluginEnabled
     ) {
       return
     }
     state.sttEnabled = sttEnabled
     state.ttsEnabled = ttsEnabled
     state.conversation = nextConversation
+    state.pluginEnabled = nextPlugin
     applyToggles()
-    if (state.conversation) scheduleListen(400)
+    if (state.pluginEnabled && state.conversation) scheduleListen(400)
   }
 
   function scheduleListen(delay) {
@@ -189,27 +268,43 @@
     source.connect(state.processor)
     state.processor.connect(state.context.destination)
     state.standby = true
+    state.phase = 'standby'
+    state.micOpen = true
     els.mic.classList.add('active')
     setStatus('Parlez quand vous voulez')
   }
 
+  function setTracks(enabled) {
+    state.micOpen = enabled
+    if (els.lock) els.lock.hidden = enabled
+    if (!state.stream) return
+    state.stream.getTracks().forEach(function (track) {
+      track.enabled = enabled
+    })
+  }
+
   function muteCapture() {
-    if (!state.standby || state.muted || !state.source) return
+    setTracks(false)
+    state.ring.length = 0
+    state.buffer = []
+    state.detecting = false
+    if (els.meter) els.meter.classList.remove('live')
+    stopTimer()
+    resetMeter()
+    if (!state.standby || state.muted || !state.source) {
+      state.muted = true
+      return
+    }
     try {
       state.source.disconnect(state.processor)
     } catch (error) {
       /* already disconnected */
     }
     state.muted = true
-    state.ring.length = 0
-    state.buffer = []
-    state.detecting = false
-    els.meter.classList.remove('live')
-    stopTimer()
-    resetMeter()
   }
 
   function unmuteCapture() {
+    setTracks(true)
     if (!state.standby || !state.muted || !state.source) return
     try {
       state.source.connect(state.processor)
@@ -221,6 +316,25 @@
     state.calibration = []
   }
 
+  function suspendStandby() {
+    state.phase = 'processing'
+    muteCapture()
+  }
+
+  function resumeStandby() {
+    state.phase = 'standby'
+    state.speaking = false
+    state.micMode = 'active'
+    state.userOverTtsFrames = 0
+    state.earsClosedUntil = 0
+    if (!state.pluginEnabled || !state.sttEnabled) return
+    if (!state.standby) {
+      void startStandby()
+      return
+    }
+    unmuteCapture()
+  }
+
   function stopStandby() {
     if (!state.standby) return
     state.standby = false
@@ -228,9 +342,10 @@
     state.muted = false
     state.source = null
     els.mic.classList.remove('active')
-    els.meter.classList.remove('live')
+    if (els.meter) els.meter.classList.remove('live')
     stopTimer()
     resetMeter()
+    clearMicWaveform()
     try {
       state.processor.disconnect()
       state.stream.getTracks().forEach(function (track) {
@@ -244,10 +359,28 @@
     state.stream = null
   }
 
+  function keepCaptureOpen() {
+    if (!state.sttEnabled || state.paused || !state.pluginEnabled) return
+    if (!state.standby) {
+      if (state.conversation) void startStandby()
+      return
+    }
+    if (state.muted) unmuteCapture()
+    setTracks(true)
+  }
+
   function onStandbyFrame(input) {
     if (!state.standby) return
     const copy = new Float32Array(input.length)
     copy.set(input)
+    pushMicWaveform(copy)
+    const listening = state.phase === 'standby' || state.phase === 'speaking'
+    if (!listening || !state.micOpen) {
+      state.ring.length = 0
+      state.buffer = []
+      state.detecting = false
+      return
+    }
     let sum = 0
     for (let index = 0; index < input.length; index += 1) sum += input[index] * input[index]
     const rms = Math.sqrt(sum / input.length)
@@ -268,9 +401,29 @@
     if (state.peak < rms) state.peak = rms
     els.level.textContent = `${rms.toFixed(3)}/${state.noiseFloor.toFixed(3)}`
 
-    if (state.speaking || state.busy || state.muted) {
+    if (state.busy || state.muted || Date.now() < state.earsClosedUntil) {
       state.ring.length = 0
+      state.buffer = []
+      state.detecting = false
       return
+    }
+
+    const passive = state.speaking && !state.playbackPaused && !state.barge
+    if (passive) {
+      state.micMode = 'passive'
+      const reference = ttsReference(copy.length)
+      const user = reference
+        ? residualHearsUser(copy, reference, state.sampleRate || TARGET_RATE, state.noiseFloor)
+        : ttsRmsNow < 0.008 && rms > Math.max(state.noiseFloor * 1.6, 0.01)
+      state.userOverTtsFrames = user ? (state.userOverTtsFrames || 0) + 1 : 0
+      state.ring.push(copy)
+      if (state.ring.length > 16) state.ring.shift()
+      if (state.userOverTtsFrames < 3) return
+      state.micMode = 'active'
+      state.userOverTtsFrames = 0
+      pauseSpeechForBarge()
+    } else if (!state.speaking) {
+      state.micMode = 'active'
     }
 
     state.ring.push(copy)
@@ -299,7 +452,8 @@
     }
 
     const sensitivity = Number(config.sensitivity) > 0 ? Number(config.sensitivity) : 1
-    const voiceThreshold = Math.max(state.noiseFloor * 1.25 * sensitivity, 0.005)
+    const speakingBoost = state.speaking && !state.playbackPaused ? 1.45 : 1
+    const voiceThreshold = Math.max(state.noiseFloor * 1.25 * sensitivity * speakingBoost, 0.005)
     const silenceThreshold = Math.max(state.noiseFloor * 1.05 * sensitivity, state.speechPeak * 0.08)
 
     if (rms > voiceThreshold) {
@@ -310,8 +464,9 @@
         state.startedAt = now
         state.speechPeak = rms
         state.speechFrames = 1
-        els.meter.classList.add('live')
+        if (els.meter) els.meter.classList.add('live')
         startTimer()
+        if (state.speaking || state.queue.length > 0 || state.playbackPaused) pauseSpeechForBarge()
         setStatus('Je vous écoute…')
       }
       state.lastVoiceAt = now
@@ -340,7 +495,7 @@
     if (!state.detecting) return
     state.detecting = false
     state.speechPeak = 0
-    els.meter.classList.remove('live')
+    if (els.meter) els.meter.classList.remove('live')
     stopTimer()
     const chunks = state.buffer
     state.buffer = []
@@ -349,19 +504,21 @@
     if (chunks.length < 2 || (state.speechFrames || 0) < 3) {
       trace(`ignoré: trop court (${state.speechFrames || 0} trames)`)
       state.speechFrames = 0
-      setStatus('Parlez quand vous voulez')
+      if (state.barge) resumeAfterBarge()
+      else setStatus('Parlez quand vous voulez')
       return
     }
     state.speechFrames = 0
     const merged = downsample(mergeChunks(chunks), state.sampleRate || TARGET_RATE)
     state.speechDetected = true
+    suspendStandby()
     void transcribeAudio(encodeWav(merged, TARGET_RATE))
   }
 
   async function toggleModule(target) {
     try {
       const result = await rpc('voice.setToggle', { target: target, value: 'toggle' })
-      setToggles(result.sttEnabled, result.ttsEnabled, result.conversation)
+      setToggles(result.sttEnabled, result.ttsEnabled, result.conversation, result.pluginEnabled)
       if (target === 'conversation') {
         state.paused = false
         setStatus(result.conversation ? 'Conversation activée' : 'Conversation coupée')
@@ -379,9 +536,11 @@
     try {
       const result = await rpc('voice.state')
       if (!result) return
-      setToggles(result.sttEnabled, result.ttsEnabled, result.conversation)
+      if (!state.powerLock) setToggles(result.sttEnabled, result.ttsEnabled, result.conversation, result.pluginEnabled)
+      if (result.health) applyServiceHealth({ up: result.health.reachable !== false, ready: Boolean(result.health.ready) })
       if (result.settings) {
-        config.voice = result.settings.voice || config.voice
+        config.voice = normalizeVoice(result.settings.voice || config.voice)
+        syncVoiceSelect()
         config.speed = Number(result.settings.speed) || config.speed
         config.autoSend = Boolean(result.settings.autoSend)
         config.readReplies = Boolean(result.settings.readReplies)
@@ -391,7 +550,17 @@
         config.language = result.settings.language || config.language
         config.inputDevice = result.settings.inputDevice || ''
         config.sensitivity = String(result.settings.sensitivity || '1')
-        config.wakeWord = String(result.settings.wakeWord || '').toLowerCase()
+        if (typeof result.settings.echoTranscript === 'boolean') config.echoTranscript = result.settings.echoTranscript
+        if (result.settings.replyTailLines) config.replyTailLines = Number(result.settings.replyTailLines) || config.replyTailLines
+        if (typeof result.settings.wakeWordEnabled === 'boolean') {
+          state.wakeWordEnabled = result.settings.wakeWordEnabled
+          config.wakeWordEnabled = result.settings.wakeWordEnabled
+        }
+      }
+      if (typeof result.pluginEnabled === 'boolean') state.pluginEnabled = result.pluginEnabled
+      if (els.fox) {
+        els.fox.dataset.off = state.wakeWordEnabled ? '0' : '1'
+        els.fox.setAttribute('aria-pressed', String(state.wakeWordEnabled))
       }
     } catch (error) {
       /* silent */
@@ -429,6 +598,7 @@
   function updateMeter(level) {
     state.wave.push(Math.min(1, level * 7))
     while (state.wave.length > WAVE_BARS) state.wave.shift()
+    if (!els.meter) return
     const bars = els.meter.querySelectorAll('span')
     for (let index = 0; index < bars.length; index += 1) {
       const value = state.wave[index] || 0
@@ -437,8 +607,9 @@
   }
 
   function resetMeter() {
-    els.meter.classList.remove('live')
+    if (els.meter) els.meter.classList.remove('live')
     state.wave = new Array(WAVE_BARS).fill(0)
+    if (!els.meter) return
     els.meter.querySelectorAll('span').forEach(function (bar) {
       bar.style.height = '2px'
     })
@@ -560,7 +731,7 @@
     state.startedAt = Date.now()
     state.recording = true
     els.mic.classList.add('active')
-    els.meter.classList.add('live')
+    if (els.meter) els.meter.classList.add('live')
     startTimer()
     setStatus('Enregistrement…')
 
@@ -568,6 +739,7 @@
       const input = event.inputBuffer.getChannelData(0)
       const copy = new Float32Array(input.length)
       copy.set(input)
+      pushMicWaveform(copy)
       state.chunks.push(copy)
       let sum = 0
       for (let index = 0; index < input.length; index += 1) sum += input[index] * input[index]
@@ -614,8 +786,9 @@
     if (!state.recording) return
     state.recording = false
     els.mic.classList.remove('active')
-    els.meter.classList.remove('live')
+    if (els.meter) els.meter.classList.remove('live')
     stopTimer()
+    clearMicWaveform()
     try {
       state.processor.disconnect()
       state.stream.getTracks().forEach(function (track) {
@@ -643,9 +816,197 @@
     await transcribeAudio(encodeWav(merged, TARGET_RATE))
   }
 
+  function signalLevel(samples) {
+    if (!samples || samples.length === 0) return 0
+    let sum = 0
+    for (let index = 0; index < samples.length; index += 1) sum += samples[index] * samples[index]
+    return Math.sqrt(sum / samples.length)
+  }
+
+  function resampleLinear(samples, sourceRate, targetRate) {
+    if (!samples || samples.length === 0 || sourceRate === targetRate) return samples
+    const ratio = sourceRate / targetRate
+    const count = Math.max(1, Math.round(samples.length / ratio))
+    const output = new Float32Array(count)
+    for (let index = 0; index < count; index += 1) {
+      const position = index * ratio
+      const left = Math.floor(position)
+      const right = Math.min(samples.length - 1, left + 1)
+      const frac = position - left
+      output[index] = samples[left] * (1 - frac) + samples[right] * frac
+    }
+    return output
+  }
+
+  function ttsReference(micCount) {
+    const buffer = state.playbackBuffer
+    if (!buffer || !audioCtx || !state.playbackStartedAt) return null
+    const micRate = state.sampleRate || TARGET_RATE
+    const sourceRate = buffer.sampleRate
+    const elapsed = Math.max(0, audioCtx.currentTime - state.playbackStartedAt)
+    const playhead = (state.playbackOffset || 0) + elapsed
+    const maxLag = Math.ceil(0.22 * micRate)
+    const need = Math.ceil((micCount + maxLag + 8) * sourceRate / micRate) + 2
+    const end = Math.min(buffer.length, Math.max(0, Math.floor(playhead * sourceRate)))
+    const start = Math.max(0, end - need)
+    if (end - start < 8) return null
+    const slice = buffer.getChannelData(0).subarray(start, end)
+    return resampleLinear(slice, sourceRate, micRate)
+  }
+
+  function cancelTtsEcho(mic, tts, sampleRate) {
+    const count = mic.length
+    const maxLag = Math.max(0, Math.floor(0.22 * Math.max(1, sampleRate)))
+    let bestError = Infinity
+    let bestLag = 0
+    let bestGain = 0
+    let bestResidual = null
+
+    function consider(lag) {
+      if (tts.length < count + lag) return
+      const start = tts.length - count - lag
+      let dot = 0
+      let refEnergy = 0
+      for (let index = 0; index < count; index += 1) {
+        const ref = tts[start + index]
+        dot += mic[index] * ref
+        refEnergy += ref * ref
+      }
+      const gain = Math.min(2, Math.max(0, dot / (refEnergy + 1e-12)))
+      const residual = new Float32Array(count)
+      let error = 0
+      for (let index = 0; index < count; index += 1) {
+        const value = mic[index] - gain * tts[start + index]
+        residual[index] = value
+        error += value * value
+      }
+      error = Math.sqrt(error / count)
+      if (error < bestError) {
+        bestError = error
+        bestLag = lag
+        bestGain = gain
+        bestResidual = residual
+      }
+    }
+
+    const step = maxLag > 32 ? 4 : 1
+    for (let lag = 0; lag <= maxLag; lag += step) consider(lag)
+    if (step > 1) {
+      const from = Math.max(0, bestLag - step)
+      const to = Math.min(maxLag, bestLag + step)
+      for (let lag = from; lag <= to; lag += 1) consider(lag)
+    }
+    return { residual: bestResidual, lag: bestLag, gain: bestGain }
+  }
+
+  function residualHearsUser(mic, tts, sampleRate, noiseFloor) {
+    const micLevel = signalLevel(mic)
+    const floor = Math.max(0, noiseFloor)
+    if (micLevel < Math.max(floor * 1.4, 0.008)) return false
+    if (!tts || tts.length === 0 || signalLevel(tts) < 0.008) return micLevel > Math.max(floor * 1.6, 0.01)
+    const cancelled = cancelTtsEcho(mic, tts, sampleRate)
+    if (!cancelled.residual) return false
+    const residualLevel = signalLevel(cancelled.residual)
+    const threshold = Math.max(floor * 2.2, 0.012)
+    return residualLevel > threshold && residualLevel > micLevel * 0.38
+  }
+
+  function micHearsUser(micRms, ttsRms, noiseFloor, echoGain) {
+    const mic = Math.max(0, micRms)
+    const tts = Math.max(0, ttsRms)
+    const floor = Math.max(0, noiseFloor)
+    const gain = Math.min(1.5, Math.max(0.05, echoGain))
+    if (tts < 0.008) return mic > Math.max(floor * 1.6, 0.01)
+    const echo = tts * gain
+    return mic > Math.max(floor * 1.8, 0.012, echo * 1.55 + 0.008)
+  }
+
+  function classifyBargeIn(text) {
+    const phrase = normalizeForMatch(text)
+    if (!phrase || phrase.length < 2) return 'resume'
+    if (/^(arrete|arrete toi|arrete de parler|arretez|stop|stoppe|tais toi|silence|coupe|coupe la parole|assez|ca suffit|chut|n en dis pas plus|shut up|be quiet)$/.test(phrase)) {
+      return 'stop'
+    }
+    if (/^(oui|ouais|ok|okay|d accord|mm|mmm|mmh|hmm|hum|ah|euh|continue|vas y|je t ecoute|go on|uh huh|hein|ouais ouais)$/.test(phrase)) {
+      return 'resume'
+    }
+    return 'reply'
+  }
+
+  function pauseSpeechForBarge() {
+    if (state.playbackPaused) return
+    state.barge = true
+    state.playbackPaused = true
+    state.micMode = 'active'
+    if (audioCtx && state.playbackBuffer) {
+      const played = Math.max(0, audioCtx.currentTime - (state.playbackStartedAt || audioCtx.currentTime))
+      state.playbackOffset = Math.min(state.playbackBuffer.duration, (state.playbackOffset || 0) + played)
+    }
+    if (state.audio) {
+      try {
+        if (state.audio.stop) state.audio.stop()
+        else state.audio.pause()
+      } catch (error) {
+        /* already stopped */
+      }
+    }
+    stopWaveform()
+    trace(`barge pause offset=${(state.playbackOffset || 0).toFixed(2)}`)
+  }
+
+  function resumeAfterBarge() {
+    state.barge = false
+    state.playbackPaused = false
+    state.micMode = 'passive'
+    state.userOverTtsFrames = 0
+    state.phase = 'speaking'
+    state.busy = false
+    keepCaptureOpen()
+    setStatus('Voix…')
+  }
+
+  function dropPausedSpeech() {
+    state.barge = false
+    state.playbackPaused = false
+    state.playbackOffset = 0
+    state.playbackBuffer = null
+    state.playbackBlob = null
+    state.currentSentence = null
+    state.queue = []
+    state.speaking = false
+    state.playbackToken += 1
+    if (state.ttsAbort) {
+      try {
+        state.ttsAbort.abort()
+      } catch (error) {
+        /* already aborted */
+      }
+      state.ttsAbort = null
+    }
+    if (state.audio) {
+      try {
+        if (state.audio.stop) state.audio.stop()
+        else state.audio.pause()
+      } catch (error) {
+        /* ignore */
+      }
+      state.audio = null
+    }
+    stopWaveform()
+  }
+
   async function transcribeAudio(blob) {
     if (!state.speechDetected) {
       setStatus(`Aucun son détecté (max ${state.peak.toFixed(3)}) — vérifie le micro`, true)
+      if (state.barge) resumeAfterBarge()
+      return
+    }
+    if (state.discardTranscript) {
+      if (state.barge) resumeAfterBarge()
+      return
+    }
+    if (state.speaking && !state.barge && !state.playbackPaused) {
+      trace('stt ignoré: micro en veille pendant la synthèse')
       return
     }
     state.busy = true
@@ -662,77 +1023,155 @@
       const payload = await response.json()
       const text = (payload.text || '').trim()
       if (!text) {
+        if (state.barge) {
+          resumeAfterBarge()
+          return
+        }
         setStatus(state.conversation ? 'Parlez quand vous voulez' : 'Transcription vide')
         if (state.conversation) scheduleListen(500)
         return
       }
+      if (state.barge) {
+        let action = classifyBargeIn(text)
+        try {
+          const decision = await fetch(`${config.service}/barge`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ text: text }),
+          })
+          if (decision.ok) {
+            const body = await decision.json()
+            if (body && (body.action === 'stop' || body.action === 'resume' || body.action === 'reply')) action = body.action
+          }
+        } catch (error) {
+          /* local classification already applied */
+        }
+        if (isRecentEcho(text)) action = 'resume'
+        trace(`barge ${action}: ${text}`)
+        if (action === 'resume') {
+          resumeAfterBarge()
+          return
+        }
+        dropPausedSpeech()
+        if (action === 'stop') {
+          resumeStandby()
+          setStatus('Lecture coupée')
+          return
+        }
+      }
       const mode = await deliverTranscript(text)
-      const sessionTag = config.sessionId ? config.sessionId.slice(0, 8) : 'aucune'
-      if (mode === 'ignored') return
       if (mode === 'sent') {
         state.awaitingReply = true
         state.awaitingSince = Date.now()
+        state.phase = 'processing'
         muteCapture()
-        setStatus(`Envoyé · j’attends la réponse`)
+        setStatus(text)
         scheduleReplyWatchdog()
-      } else if (mode === 'inserted') {
-        setStatus(`Texte placé dans le champ · ${payload.latency_ms} ms`)
-        if (state.conversation) scheduleListen(800)
       } else {
-        setStatus(`Envoi impossible (${mode}) — texte placé dans le champ`, true)
-        if (state.conversation) scheduleListen(2000)
+        if (mode !== 'verrou') void rpc('voice.turn', { event: 'speak-end' }).catch(function () {})
+        resumeStandby()
+        if (mode === 'echo') setStatus('Écho ignoré')
+        else if (mode === 'ignored') setStatus('Ignoré — dis « fox »')
+        else if (mode === 'doublon') setStatus(text)
+        else if (mode === 'ferme') setStatus(state.sttEnabled ? 'Écho ignoré' : 'Micro coupé')
+        else if (mode !== 'verrou') setStatus(`Envoi impossible (${mode})`, true)
       }
     } catch (error) {
+      if (state.barge) resumeAfterBarge()
+      else resumeStandby()
       setStatus('Service vocal injoignable', true)
-      if (state.conversation) scheduleListen(2500)
     } finally {
       state.busy = false
     }
   }
 
-  function stripWakeWord(text) {
-    if (!config.wakeWord) return { accepted: true, text: text }
-    const normalized = text
+  function waitForSpeech() {
+    return new Promise(function (resolve) {
+      const started = Date.now()
+      const timer = setInterval(function () {
+        if ((!state.speaking && state.queue.length === 0) || Date.now() - started > 20000) {
+          clearInterval(timer)
+          resolve()
+        }
+      }, 80)
+    })
+  }
+
+  function containsFox(text) {
+    return text
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .indexOf('fox') >= 0
+  }
+
+  function normalizeForMatch(text) {
+    return String(text || '')
       .toLowerCase()
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
       .replace(/[^a-z0-9\s]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim()
-    if (normalized.indexOf(config.wakeWord) < 0) {
-      return { accepted: false, text: text }
-    }
-    const pattern = new RegExp(`^\\s*(hey |ok |salut )?${config.wakeWord}[,\\s]*`, 'i')
-    return { accepted: true, text: text.replace(pattern, '').trim() || text }
+  }
+
+  function rememberSpoken(text) {
+    const norm = normalizeForMatch(text)
+    if (!norm) return
+    const now = Date.now()
+    state.recentSpoken.push({ norm: norm, at: now })
+    state.recentSpoken = state.recentSpoken.filter(function (entry) {
+      return now - entry.at < 15000
+    }).slice(-12)
+  }
+
+  function isRecentEcho(text) {
+    const norm = normalizeForMatch(text)
+    if (!norm) return false
+    const now = Date.now()
+    return state.recentSpoken.some(function (entry) {
+      if (now - entry.at > 15000) return false
+      if (entry.norm === norm) return true
+      if (norm.length <= 32 && entry.norm.indexOf(norm) >= 0) return true
+      return false
+    })
   }
 
   async function deliverTranscript(text) {
-    const gated = stripWakeWord(text)
-    if (!gated.accepted) {
-      trace(`ignoré: mot d'activation absent`)
-      setStatus(`Ignoré (dis « ${config.wakeWord} » d’abord) · ${text.slice(0, 40)}`)
+    const phrase = text.replace(/\s+/g, ' ').trim()
+    if (!phrase) return 'vide'
+    if (state.wakeWordEnabled && !containsFox(phrase)) {
+      setStatus('Ignoré — dis « fox »')
       state.awaitingReply = false
-      unmuteCapture()
-      if (state.conversation) scheduleListen(400)
       return 'ignored'
     }
-    text = gated.text
-    state.lastSentText = text
-    if (config.autoSend && config.sessionId) {
-      try {
-        const response = await api(`/api/sessions/${config.sessionId}/message`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ content: text }),
-        })
-        if (response.ok) return 'sent'
-        if (insertIntoComposer(text)) return `http${response.status}`
-      } catch (error) {
-        if (insertIntoComposer(text)) return 'reseau'
-      }
+    if (state.ignoreCutoff && isCutoffPhrase(phrase)) {
+      setStatus('Micro coupé')
+      return 'ferme'
     }
-    if (insertIntoComposer(text)) return 'inserted'
-    return 'echec'
+    if (isRecentEcho(phrase)) {
+      setStatus('Écho ignoré')
+      return 'echo'
+    }
+    if (phrase === state.lastSentText && Date.now() - state.lastSubmitAt < 8000) {
+      setStatus(phrase)
+      return 'doublon'
+    }
+    state.lastSentText = phrase
+    state.lastSubmitAt = Date.now()
+    state.holdingTranscript = true
+    setStatus(phrase)
+    els.status.title = phrase
+    let mode = 'echec'
+    try {
+      const result = await rpc('voice.submit', { text: phrase, sessionId: config.sessionId })
+      mode = result && result.ok ? 'sent' : result && result.error ? result.error : 'echec'
+    } catch (error) {
+      mode = 'echec'
+    }
+    state.holdingTranscript = false
+    setStatus(phrase)
+    return mode
   }
 
   function insertIntoComposer(text) {
@@ -785,26 +1224,104 @@
     }).filter(Boolean)
   }
 
-  function stopPlayback() {
-    trace('stopPlayback')
+  function interruptSpeech() {
+    trace('interruptSpeech')
+    armCutoffGuard()
     state.playbackToken += 1
     state.queue = []
-    unmuteCapture()
+    state.speaking = false
+    state.barge = false
+    state.playbackPaused = false
+    state.playbackOffset = 0
+    state.playbackBuffer = null
+    state.playbackBlob = null
+    state.currentSentence = null
+    state.awaitingReply = false
+    if (state.replyTimer) clearTimeout(state.replyTimer)
+    if (state.ttsAbort) {
+      try {
+        state.ttsAbort.abort()
+      } catch (error) {
+        /* already aborted */
+      }
+      state.ttsAbort = null
+    }
     if (state.audio) {
       try {
         if (state.audio.stop) state.audio.stop()
-        else state.audio.pause()
+        else {
+          state.audio.pause()
+          state.audio.currentTime = 0
+        }
       } catch (error) {
         /* ignore */
       }
       state.audio = null
     }
-    state.speaking = false
-    setStatus(state.conversation ? 'Parlez quand vous voulez' : 'Prêt')
+    if (state.pending && state.pending.id) {
+      state.spoken = { id: state.pending.id, length: state.pending.length || 0 }
+      state.lastAssistantId = state.pending.id
+    }
+    void rpc('voice.turn', { event: 'stop' }).catch(function () {})
+    resumeStandby()
+    setStatus('Lecture coupée')
+  }
+
+  function stopPlayback() {
+    interruptSpeech()
+  }
+
+  function frenchNumber(value, feminine) {
+    const units = ['zéro', 'un', 'deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'huit', 'neuf', 'dix', 'onze', 'douze', 'treize', 'quatorze', 'quinze', 'seize']
+    if (value === 1) return feminine ? 'une' : 'un'
+    if (value < 17) return units[value] || String(value)
+    if (value < 20) return `dix-${units[value - 10]}`
+    const tens = ['vingt', 'trente', 'quarante', 'cinquante'][Math.floor(value / 10) - 2]
+    const rest = value % 10
+    if (rest === 0) return tens
+    if (rest === 1) return `${tens}-et-${feminine ? 'une' : 'un'}`
+    return `${tens}-${frenchNumber(rest, feminine)}`
+  }
+
+  function speakClock(hours, minutes) {
+    const hour = ((hours % 24) + 24) % 24
+    if (hour === 0 && minutes === 0) return 'minuit'
+    if (hour === 12 && minutes === 0) return 'midi'
+    const hourWord = hour === 0 ? 'zéro' : frenchNumber(hour, true)
+    const hourUnit = hour === 1 ? 'heure' : 'heures'
+    if (minutes === 0) return `${hourWord} ${hourUnit}`
+    return `${hourWord} ${hourUnit} ${frenchNumber(minutes, true)}`
+  }
+
+  function normalizeSpokenTimes(text) {
+    return text.replace(/\b([01]?\d|2[0-3]):([0-5]\d)\b/g, function (_match, hours, minutes) {
+      return speakClock(Number(hours), Number(minutes))
+    })
+  }
+
+  function isCutoffPhrase(text) {
+    const phrase = normalizeForMatch(text).replace(/[.!?]+$/g, '').trim()
+    return /^(merci|merci beaucoup|de rien|thank you|thanks)$/.test(phrase)
+  }
+
+  function armCutoffGuard() {
+    state.ignoreCutoff = true
+    state.discardTranscript = true
+    if (state.cutoffTimer) clearTimeout(state.cutoffTimer)
+    state.cutoffTimer = setTimeout(function () {
+      state.ignoreCutoff = false
+      state.discardTranscript = false
+    }, 3000)
   }
 
   function enqueue(text, priority) {
-    if (!text) return
+    text = normalizeSpokenTimes(String(text || ''))
+      .replace(/system\s*prompt\s*[·.•-]?\s*injecté\.?/gi, '')
+      .replace(/terminé,\s*je te lis la réponse\.?/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+    if (!text || (state.ignoreCutoff && isCutoffPhrase(text))) return
+    rememberSpoken(text)
     const sentences = splitSentences(text)
     if (priority) state.queue = sentences.concat(state.queue)
     else state.queue = state.queue.concat(sentences)
@@ -814,49 +1331,78 @@
   async function drainQueue() {
     if (state.speaking) return
     state.speaking = true
+    state.phase = 'speaking'
+    state.micMode = 'passive'
+    state.userOverTtsFrames = 0
     trace(`drain start q=${state.queue.length} token=${state.playbackToken}`)
-    muteCapture()
+    keepCaptureOpen()
+    void rpc('voice.turn', { event: 'speak' }).catch(function () {})
     const token = state.playbackToken
-    while (state.queue.length > 0 && token === state.playbackToken) {
-      const sentence = state.queue.shift()
-      trace(`speak q=${state.queue.length} len=${sentence.length}`)
-      setStatus(state.queue.length > 0 ? `Voix… ${state.queue.length + 1} phrases` : 'Voix…')
-      try {
-        const response = await fetch(`${config.service}/tts`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            text: sentence,
-            voice: config.voice,
-            speed: config.speed,
-            format: 'plain',
-          }),
+    state.ttsAbort = new AbortController()
+    const signal = state.ttsAbort.signal
+    while ((state.queue.length > 0 || state.currentSentence) && token === state.playbackToken) {
+      while (state.playbackPaused && token === state.playbackToken) {
+        await new Promise(function (resolve) {
+          setTimeout(resolve, 40)
         })
-        if (!response.ok) {
-          trace(`tts http ${response.status}`)
-          state.skipped = (state.skipped || 0) + 1
-          continue
+      }
+      if (token !== state.playbackToken) break
+      if (!state.currentSentence) {
+        state.currentSentence = state.queue.shift()
+        state.playbackOffset = 0
+        state.playbackBlob = null
+        state.playbackBuffer = null
+      }
+      const sentence = state.currentSentence
+      if (!sentence) break
+      trace(`speak q=${state.queue.length} len=${sentence.length}`)
+      if (!state.holdingTranscript) setStatus(state.queue.length > 0 ? `Voix… ${state.queue.length + 1} phrases` : 'Voix…')
+      try {
+        if (!state.playbackBlob) {
+          const response = await fetch(`${config.service}/tts`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              text: sentence,
+              voice: config.voice,
+              speed: config.speed,
+              format: 'plain',
+            }),
+            signal: signal,
+          })
+          if (token !== state.playbackToken) break
+          if (!response.ok) {
+            trace(`tts http ${response.status}`)
+            state.skipped = (state.skipped || 0) + 1
+            state.currentSentence = null
+            continue
+          }
+          state.playbackBlob = await response.blob()
         }
-        const blob = await response.blob()
-        trace(`blob ${blob.size}`)
-        await playBlob(blob, token)
+        if (state.playbackPaused) continue
+        trace(`blob ${state.playbackBlob.size}`)
+        await playBlob(state.playbackBlob, token)
+        if (state.playbackPaused || token !== state.playbackToken) continue
+        state.currentSentence = null
+        state.playbackBlob = null
+        state.playbackBuffer = null
+        state.playbackOffset = 0
         trace('played')
       } catch (error) {
+        if (token !== state.playbackToken || (error && error.name === 'AbortError')) break
         trace(`erreur tts: ${error && error.message ? error.message : error}`)
         state.skipped = (state.skipped || 0) + 1
-        continue
+        state.currentSentence = null
+        state.playbackBlob = null
       }
     }
     trace(`drain end token=${token} cur=${state.playbackToken}`)
     if (token === state.playbackToken) {
       state.speaking = false
-      unmuteCapture()
-      if (state.conversation && state.standby) {
-        setStatus('Parlez quand vous voulez')
-      } else {
-        setStatus(state.conversation ? 'Parlez quand vous voulez' : 'Prêt')
-        if (state.conversation) scheduleListen(500)
-      }
+      state.ttsAbort = null
+      void rpc('voice.turn', { event: 'speak-end' }).catch(function () {})
+      resumeStandby()
+      setStatus(state.conversation ? 'Parlez quand vous voulez' : 'Prêt')
     }
   }
 
@@ -873,6 +1419,97 @@
     }
   }
 
+  let waveformFrame = 0
+  let waveformAnalyser = null
+  const waveLevels = { mic: [], tts: [] }
+
+  function signalRms(samples) {
+    if (!samples || samples.length === 0) return 0
+    let sum = 0
+    for (let index = 0; index < samples.length; index += 1) sum += samples[index] * samples[index]
+    return Math.sqrt(sum / samples.length)
+  }
+
+  function layoutHalf(el) {
+    if (!el) return 0
+    const width = Math.max(0, el.clientWidth)
+    const count = Math.max(4, Math.floor((width + 2) / 4))
+    if (el.childElementCount !== count) {
+      el.innerHTML = new Array(count).fill('<span></span>').join('')
+    }
+    const gap = count > 1 ? Math.max(2, (width - count * 2) / (count - 1)) : 0
+    el.style.gap = gap + 'px'
+    return count
+  }
+
+  function paintHalf(el, key, live) {
+    if (!el) return
+    const count = layoutHalf(el)
+    const values = waveLevels[key]
+    while (values.length < count) values.unshift(0)
+    while (values.length > count) values.shift()
+    el.classList.toggle('live', Boolean(live))
+    const bars = el.querySelectorAll('span')
+    for (let index = 0; index < bars.length; index += 1) {
+      const value = values[index] || 0
+      bars[index].style.height = Math.max(2, Math.round(2 + value * 10)) + 'px'
+    }
+  }
+
+  function layoutWaveform() {
+    paintHalf(els.waveMic, 'mic', els.waveMic && els.waveMic.classList.contains('live'))
+    paintHalf(els.waveTts, 'tts', els.waveTts && els.waveTts.classList.contains('live'))
+  }
+
+  function pushWaveLevel(key, level) {
+    const el = key === 'mic' ? els.waveMic : els.waveTts
+    if (!el) return
+    const count = layoutHalf(el)
+    waveLevels[key].push(Math.min(1, Math.max(0, level) * 7))
+    while (waveLevels[key].length > count) waveLevels[key].shift()
+    paintHalf(el, key, level > 0.008)
+  }
+
+  function ensureWaveformLoop() {
+    if (waveformFrame) return
+    const tick = function () {
+      if (waveformAnalyser) {
+        const samples = new Float32Array(waveformAnalyser.fftSize)
+        waveformAnalyser.getFloatTimeDomainData(samples)
+        ttsRmsNow = signalRms(samples)
+        pushWaveLevel('tts', ttsRmsNow)
+      } else {
+        paintHalf(els.waveTts, 'tts', false)
+      }
+      if (waveformAnalyser) waveformFrame = requestAnimationFrame(tick)
+      else waveformFrame = 0
+    }
+    waveformFrame = requestAnimationFrame(tick)
+  }
+
+  function pushMicWaveform(input) {
+    pushWaveLevel('mic', signalRms(input))
+  }
+
+  function clearMicWaveform() {
+    waveLevels.mic = []
+    paintHalf(els.waveMic, 'mic', false)
+  }
+
+  function startWaveform(analyser) {
+    waveformAnalyser = analyser
+    ensureWaveformLoop()
+  }
+
+  function stopWaveform() {
+    waveformAnalyser = null
+    ttsRmsNow = 0
+    waveLevels.tts = []
+    paintHalf(els.waveTts, 'tts', false)
+  }
+
+  layoutWaveform()
+
   function playBlob(blob, token) {
     return new Promise(function (resolve) {
       const finish = function () {
@@ -888,9 +1525,13 @@
         state.audio = audio
         audio.onended = function () {
           URL.revokeObjectURL(url)
+          stopWaveform()
           finish()
         }
-        audio.onerror = finish
+        audio.onerror = function () {
+          stopWaveform()
+          finish()
+        }
         audio.play().catch(function () {
           setStatus('Lecture bloquée par le navigateur — clique sur 🔊', true)
           finish()
@@ -903,11 +1544,19 @@
           return audioCtx.decodeAudioData(buffer)
         })
         .then(function (decoded) {
+          if (token !== state.playbackToken) {
+            finish()
+            return
+          }
           if (audioCtx.state === 'suspended') audioCtx.resume()
           const source = audioCtx.createBufferSource()
           source.buffer = decoded
-          source.connect(audioCtx.destination)
+          const analyser = audioCtx.createAnalyser()
+          analyser.fftSize = 1024
+          source.connect(analyser)
+          analyser.connect(audioCtx.destination)
           state.audio = source
+          startWaveform(analyser)
           const guard = setInterval(function () {
             if (token !== state.playbackToken) {
               clearInterval(guard)
@@ -916,15 +1565,25 @@
               } catch (error) {
                 /* ignore */
               }
+              stopWaveform()
               finish()
             }
           }, 250)
           source.onended = function () {
             clearInterval(guard)
+            stopWaveform()
             if (state.audio === source) state.audio = null
             finish()
           }
-          source.start()
+          const offset = Math.max(0, Math.min(decoded.duration, state.playbackOffset || 0))
+          state.playbackBuffer = decoded
+          state.playbackStartedAt = audioCtx.currentTime
+          if (offset >= decoded.duration - 0.02) {
+            stopWaveform()
+            finish()
+            return
+          }
+          source.start(0, offset)
         })
         .catch(function (error) {
           setStatus(`Lecture impossible : ${error.message || error}`, true)
@@ -933,33 +1592,45 @@
     })
   }
 
+  function messageText(message) {
+    if (!message) return ''
+    if (typeof message.content === 'string' && message.content.trim()) return message.content
+    const parts = Array.isArray(message.segments) ? message.segments : Array.isArray(message.parts) ? message.parts : []
+    return parts
+      .filter(function (part) {
+        return part && (part.type === 'text' || part.type === undefined) && typeof (part.content || part.text) === 'string'
+      })
+      .map(function (part) {
+        return part.content || part.text
+      })
+      .join('\n')
+      .trim()
+  }
+
   async function speakReply(content) {
-    if (config.readMode === 'summary') {
-      const summary = extractSpokenSummary(content) || fallbackSummary(content)
-      if (summary) enqueue(summary, true)
+    if (!state.pluginEnabled || !state.ttsEnabled || !config.readReplies) {
+      void rpc('voice.turn', { event: 'speak-end' }).catch(function () {})
+      resumeStandby()
       return
     }
+    let spoken = ''
     try {
-      const response = await fetch(`${config.service}/render`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          text: content,
-          format: 'markdown',
-          options: { read_code: config.readCode },
-        }),
-      })
-      if (!response.ok) return
-      const payload = await response.json()
-      const spoken = (payload.spoken || '').trim()
-      if (!spoken) return
-      setStatus(`Voix · ${spoken.length} caractères`)
-      els.status.title = spoken
-      void rpc('voice.recordSpoken', { text: spoken })
-      enqueue(spoken, true)
+      const prepared = await rpc('voice.prepareSpeech', { text: content })
+      spoken = prepared && typeof prepared.text === 'string' ? prepared.text.trim() : ''
     } catch (error) {
-      setStatus('Voix indisponible', true)
+      spoken = ''
     }
+    if (!spoken || (state.ignoreCutoff && isCutoffPhrase(spoken))) {
+      if (!state.speaking) {
+        void rpc('voice.turn', { event: 'speak-end' }).catch(function () {})
+        resumeStandby()
+      }
+      return
+    }
+    setStatus(spoken)
+    els.status.title = spoken
+    void rpc('voice.recordSpoken', { text: spoken })
+    enqueue(spoken, true)
   }
 
   function scheduleReplyWatchdog() {
@@ -967,9 +1638,9 @@
     state.replyTimer = setTimeout(function () {
       if (!state.awaitingReply) return
       state.awaitingReply = false
-      unmuteCapture()
+      void rpc('voice.turn', { event: 'speak-end' }).catch(function () {})
+      resumeStandby()
       setStatus('Pas de réponse — je réécoute')
-      if (state.conversation) scheduleListen(800)
     }, 120000)
   }
 
@@ -996,6 +1667,7 @@
       const text = (clone.innerText || '').replace(/\s+/g, ' ').trim()
       if (text.length < 8) continue
       if (text.indexOf('system-reminder') >= 0) continue
+      if (/system\s*prompt/i.test(text)) continue
       if (/^(Builder|Plan|Build) ·/.test(text)) continue
       if (state.lastSentText && text.slice(0, 24) === state.lastSentText.slice(0, 24)) continue
       return { id: id, text: text }
@@ -1004,6 +1676,7 @@
   }
 
   async function pollDomReplies() {
+    return
     if (!config.readReplies || !state.ttsEnabled) return
     if (state.speaking || state.busy) return
     if (state.detecting) {
@@ -1028,6 +1701,7 @@
   }
 
   async function pollReplies() {
+    return
     try {
       const result = await rpc('voice.replies', { since: state.replySince === null ? 0 : state.replySince })
       if (!result || !Array.isArray(result.items)) return
@@ -1053,7 +1727,8 @@
         await new Promise(function (resolve) {
           setTimeout(resolve, 1200)
         })
-        await speakReply(text)
+        if (item.spoken) enqueue(String(item.spoken), true)
+        else await speakReply(text)
         break
       }
     } catch (error) {
@@ -1068,11 +1743,27 @@
       if (!response.ok) return
       const payload = await response.json()
       const session = payload.session || payload
-      const messages = Array.isArray(session.messages) ? session.messages : []
+      const messages = Array.isArray(payload.messages)
+        ? payload.messages
+        : Array.isArray(session.messages)
+          ? session.messages
+          : []
       const assistant = messages.filter(function (message) {
-        return message.role === 'assistant' && !message.isStreaming && (message.content || '').trim().length > 0
+        return message.role === 'assistant' && messageText(message).trim().length > 0
       })
       const last = assistant[assistant.length - 1]
+      if (
+        last &&
+        (state.phase === 'processing' || state.phase === 'capture') &&
+        state.replySeenId !== last.id &&
+        last.id !== state.lastAssistantId &&
+        last.id !== state.spoken.id
+      ) {
+        state.replySeenId = last.id
+        state.phase = 'reply'
+        void rpc('voice.turn', { event: 'reply' }).catch(function () {})
+      }
+      if (last && last.isStreaming) return
       if (!state.primed) {
         state.primed = true
         state.lastAssistantId = last ? last.id : null
@@ -1081,16 +1772,10 @@
       }
       if (!last) return
 
-      const content = last.content || ''
+      const content = messageText(last)
       if (state.spoken.id === last.id) {
-        if (content.length > state.spoken.length + 40) {
-          const delta = content.slice(state.spoken.length)
-          state.spoken.length = content.length
-          state.lastAssistantId = last.id
-          if (config.readReplies && state.ttsEnabled) {
-            await speakReply(delta)
-          }
-        }
+        state.spoken.length = content.length
+        state.lastAssistantId = last.id
         return
       }
 
@@ -1110,14 +1795,12 @@
       state.spoken = { id: last.id, length: content.length }
       state.awaitingReply = false
       if (state.replyTimer) clearTimeout(state.replyTimer)
-      if (config.readReplies && state.ttsEnabled) {
-        setStatus('Réponse écrite · voix dans un instant')
-        await new Promise(function (resolve) {
-          setTimeout(resolve, 1500)
-        })
+      if (state.pluginEnabled && config.readReplies && state.ttsEnabled) {
+        setStatus(content.replace(/\s+/g, ' ').trim())
         await speakReply(content)
-      } else if (state.conversation) {
-        scheduleListen(600)
+      } else {
+        void rpc('voice.turn', { event: 'speak-end' }).catch(function () {})
+        resumeStandby()
       }
     } catch (error) {
       /* silent polling failure */
@@ -1125,6 +1808,7 @@
   }
 
   async function pollProgress() {
+    return
     if (!config.progressNotes || !state.ttsEnabled) return
     if (state.detecting || state.recording || state.busy) return
     try {
@@ -1182,7 +1866,117 @@
     return event.key.toLowerCase() === key || code === key || code === `key${key}`
   }
 
+  async function toggleWakeFilter() {
+    const next = !state.wakeWordEnabled
+    try {
+      const result = await rpc('voice.setWakeFilter', { value: next })
+      state.wakeWordEnabled = result && typeof result.wakeWordEnabled === 'boolean' ? result.wakeWordEnabled : next
+      config.wakeWordEnabled = state.wakeWordEnabled
+      applyToggles()
+      setStatus(state.wakeWordEnabled ? 'Filtre fox activé' : 'Filtre fox désactivé')
+    } catch (error) {
+      setStatus('Réglage impossible', true)
+    }
+  }
+
+  function readServiceHealth() {
+    return fetch(`${config.service}/health`)
+      .then(function (response) {
+        if (!response.ok) return { up: true, ready: false }
+        return response.json().then(function (payload) {
+          return { up: true, ready: Boolean(payload && payload.ready) }
+        })
+      })
+      .catch(function () {
+        return { up: false, ready: false }
+      })
+  }
+
+  function applyServiceHealth(health) {
+    state.serviceReady = Boolean(health && health.ready)
+    state.serviceDown = !health || !health.up
+    if (!state.powerLock) applyToggles()
+  }
+
+  function waitForService(expectReady) {
+    const deadline = Date.now() + 45000
+    return new Promise(function (resolve) {
+      const tick = function () {
+        void readServiceHealth().then(function (health) {
+          applyServiceHealth(health)
+          if (expectReady ? health.ready : !health.up) {
+            resolve(true)
+            return
+          }
+          if (Date.now() > deadline) {
+            resolve(false)
+            return
+          }
+          setTimeout(tick, 250)
+        })
+      }
+      tick()
+    })
+  }
+
+  async function togglePluginPower() {
+    if (els.power && els.power.disabled) return
+    if (state.speaking || state.queue.length > 0 || state.playbackPaused || state.barge) {
+      interruptSpeech()
+    }
+    const action = state.pluginEnabled ? 'stop' : 'start'
+    state.powerLock = true
+    applyToggles()
+    try {
+      const result = await rpc('voice.plugin', { action })
+      if (result && result.ok === false) {
+        setStatus(action === 'stop' ? 'Arrêt impossible' : 'Relance impossible', true)
+        return
+      }
+      const settled = await waitForService(action === 'start')
+      if (!settled) {
+        setStatus(action === 'stop' ? 'Arrêt non confirmé' : 'Service pas encore prêt', true)
+        return
+      }
+      state.pluginEnabled = action === 'start'
+      applyToggles()
+      setStatus(state.pluginEnabled ? 'Plugin relancé' : 'Plugin arrêté')
+      if (state.pluginEnabled && state.sttEnabled) void startStandby()
+    } catch (error) {
+      setStatus(action === 'stop' ? 'Arrêt impossible' : 'Relance impossible', true)
+    } finally {
+      const health = await readServiceHealth()
+      applyServiceHealth(health)
+      const stable = health.ready || !health.up
+      state.powerLock = !stable
+      if (!health.up) state.pluginEnabled = false
+      if (health.ready) state.pluginEnabled = true
+      applyToggles()
+      if (!stable) schedulePowerUnlock()
+    }
+  }
+
+  function schedulePowerUnlock() {
+    if (state.powerUnlockTimer) return
+    state.powerUnlockTimer = setTimeout(function () {
+      state.powerUnlockTimer = null
+      void readServiceHealth().then(function (health) {
+        applyServiceHealth(health)
+        const stable = health.ready || !health.up
+        state.powerLock = !stable
+        if (!health.up) state.pluginEnabled = false
+        if (health.ready) state.pluginEnabled = true
+        applyToggles()
+        if (!stable) schedulePowerUnlock()
+      })
+    }, 400)
+  }
+
   async function toggleRecognition() {
+    if (!state.pluginEnabled) {
+      setStatus('Plugin arrêté')
+      return
+    }
     const next = !state.sttEnabled
     try {
       await rpc('voice.setToggle', { target: 'stt', value: next })
@@ -1193,8 +1987,11 @@
         setStatus('Micro activé')
         void startStandby()
       } else {
+        armCutoffGuard()
+        state.detecting = false
+        state.buffer = []
+        state.ring = []
         stopStandby()
-        stopPlayback()
         setStatus('Micro coupé')
       }
     } catch (error) {
@@ -1203,6 +2000,10 @@
   }
 
   async function toggleSynthesis() {
+    if (!state.pluginEnabled) {
+      setStatus('Plugin arrêté')
+      return
+    }
     const next = !state.ttsEnabled
     try {
       await rpc('voice.setToggle', { target: 'tts', value: next })
@@ -1221,6 +2022,34 @@
   els.speaker.addEventListener('click', function () {
     void toggleSynthesis()
   })
+
+  if (els.power) {
+    els.power.addEventListener('click', function () {
+      void togglePluginPower()
+    })
+  }
+
+  if (els.fox) {
+    els.fox.addEventListener('click', function () {
+      void toggleWakeFilter()
+    })
+  }
+
+  config.voice = normalizeVoice(config.voice)
+  syncVoiceSelect()
+  if (els.voiceSelect) {
+    els.voiceSelect.addEventListener('change', function () {
+      const next = normalizeVoice(els.voiceSelect.value)
+      config.voice = next
+      syncVoiceSelect()
+      void api(`/api/plugins/${PLUGIN_ID}/settings?scope=global`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ values: { voice: next }, scope: 'global' }),
+      }).catch(function () {})
+      setStatus('Voix : ' + els.voiceSelect.options[els.voiceSelect.selectedIndex].text)
+    })
+  }
 
   function firstGesture() {
     unlockAudio()
@@ -1246,28 +2075,24 @@
     /* keep the iframe usable without parent access */
   }
 
-  fetch(`${config.service}/health`)
-    .then(function (response) {
-      return response.ok ? response.json() : null
-    })
-    .then(function (payload) {
-      if (payload && payload.ready) {
-        setStatus('Prêt · GPU')
-      } else if (payload && payload.ok) {
-        setStatus('Démarrage du moteur…')
-      } else {
-        setStatus('Service vocal hors ligne', true)
-      }
-    })
-    .catch(function () {
-      setStatus('Service vocal hors ligne', true)
-    })
+  void readServiceHealth().then(function (health) {
+    applyServiceHealth(health)
+    state.powerLock = false
+    applyToggles()
+    if (health.ready) setStatus('Prêt · GPU')
+    else if (health.up) setStatus('Démarrage du moteur…')
+    else setStatus('Service vocal hors ligne', true)
+  })
 
   window.__openfoxVoice = function () {
     return {
       standby: state.standby,
       detecting: state.detecting,
       speaking: state.speaking,
+      barge: state.barge,
+      playbackPaused: state.playbackPaused,
+      micOpen: state.micOpen,
+      micMode: state.micMode,
       muted: state.muted,
       busy: state.busy,
       conversation: state.conversation,

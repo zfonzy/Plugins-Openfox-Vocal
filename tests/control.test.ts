@@ -30,6 +30,7 @@ describe('readToggles', () => {
       sttEnabled: false,
       ttsEnabled: true,
       conversation: true,
+      pluginEnabled: true,
     })
   })
 })
@@ -38,7 +39,7 @@ describe('writeToggle', () => {
   it('persists the requested module only', () => {
     const store = memoryStore()
     const toggles = writeToggle(store, 'tts', false)
-    expect(toggles).toEqual({ sttEnabled: true, ttsEnabled: false, conversation: true })
+    expect(toggles).toEqual({ sttEnabled: true, ttsEnabled: false, conversation: true, pluginEnabled: true })
     expect(store.data.get('toggles.ttsEnabled')).toBe(false)
     expect(store.data.get('toggles.sttEnabled')).toBeUndefined()
   })
@@ -68,8 +69,8 @@ describe('isLocalServiceUrl', () => {
 
 describe('describeToggles', () => {
   it('summarizes the state in French', () => {
-    expect(describeToggles({ sttEnabled: true, ttsEnabled: false, conversation: true })).toBe(
-      'micro actif, voix coupée, conversation active',
+    expect(describeToggles({ sttEnabled: true, ttsEnabled: false, conversation: true, pluginEnabled: true })).toBe(
+      'micro actif, voix coupée, conversation active, plugin actif',
     )
   })
 })

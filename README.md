@@ -175,11 +175,18 @@ cd service && PYTHONPATH=. .venv/bin/python scripts/smoke_test.py
 | UI servie sous un sous-chemin | ajuster `assetBase` dans les réglages du plugin |
 | Boutons Démarrer/Arrêter sans effet | le service doit être local (`127.0.0.1`) et l'unité `openfox-voice.service` installée |
 
+## Déploiement sur cette machine
+
+Le plugin chargé par OpenFox est `~/.config/openfox/plugins/openfox-voice`. Ce dépôt, au commit `9c4d41c`, est identique à ce dossier (hors `node_modules`). Le service systemd `openfox-voice.service` est actif : faster-whisper `large-v3-turbo` et Kokoro `ff_siwis` sur la RTX 4060 Ti, `http://127.0.0.1:8791`. Son code tourne depuis `/home/user-nitro/Projet_FreeCad_FLSUN_/service` ; les sources sont les mêmes que `service/` ici. Le dossier de modèles et le `.venv` (plusieurs Go) ne sont pas dans ce projet.
+
+`config/voice.example.json` reprend les réglages par défaut du plugin. `config/voice.json` reprend ces réglages plus l’état lu sur `/health` au moment de la copie.
+
 ## Structure
 
 ```
 ├── src/                    # plugin TypeScript (registre OpenFox)
 ├── assets/                 # iframe de la barre vocale (HTML/CSS/JS autonome)
+├── config/                 # réglages d’exemple et état déployé
 ├── tests/                  # vitest
 ├── scripts/verify-plugin.mjs
 └── service/                # moteur Python

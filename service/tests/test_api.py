@@ -16,7 +16,7 @@ def client(monkeypatch):
     engines.state = EngineState(
         stt_ready=True,
         tts_ready=True,
-        stt_model="large-v3-turbo",
+        stt_model="nvidia/parakeet-tdt-0.6b-v3",
         stt_device="cuda",
         tts_device="cuda",
         cuda_available=True,
@@ -49,14 +49,17 @@ def test_health_reports_cuda_and_engines(client):
     payload = response.json()
     assert payload["ok"] is True
     assert payload["cuda"] is True
-    assert payload["stt"]["model"] == "large-v3-turbo"
-    assert payload["tts"]["engine"] == "kokoro"
+    assert payload["stt"]["model"] == "nvidia/parakeet-tdt-0.6b-v3"
+    assert payload["tts"]["engine"] == "piper"
+    assert payload["tts"]["voice"] == "piper-siwis"
+    assert payload["stt"]["engine"] == "parakeet"
 
 
 def test_voices_lists_french_voice(client):
     payload = client.get("/voices").json()
-    assert payload["voices"][0]["id"] == "ff_siwis"
-    assert payload["default"] == "ff_siwis"
+    ids = [voice["id"] for voice in payload["voices"]]
+    assert ids == ["piper-siwis", "estelle", "louis"]
+    assert payload["default"] == "piper-siwis"
 
 
 def test_stt_returns_text_and_latency(client):
@@ -69,6 +72,19 @@ def test_stt_returns_text_and_latency(client):
     payload = response.json()
     assert payload["text"] == "bonjour le monde"
     assert payload["latency_ms"] == 420
+
+
+def test_barge_listen_separates_echo_from_user(client):
+    echo = client.post("/barge/listen", json={"mic_rms": 0.03, "tts_rms": 0.08, "noise_floor": 0.012, "echo_gain": 0.4})
+    user = client.post("/barge/listen", json={"mic_rms": 0.09, "tts_rms": 0.08, "noise_floor": 0.012, "echo_gain": 0.4})
+    assert echo.status_code == 200 and echo.json()["user"] is False
+    assert user.status_code == 200 and user.json()["user"] is True
+
+
+def test_barge_classifies_stop_resume_and_reply(client):
+    assert client.post("/barge", json={"text": "arrête"}).json()["action"] == "stop"
+    assert client.post("/barge", json={"text": "oui"}).json()["action"] == "resume"
+    assert client.post("/barge", json={"text": "quelle heure est-il"}).json()["action"] == "reply"
 
 
 def test_stt_rejects_empty_payload(client):

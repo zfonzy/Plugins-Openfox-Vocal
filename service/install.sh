@@ -45,7 +45,7 @@ Environment=PYTHONUNBUFFERED=1
 ExecStart=$VENV/bin/python -m uvicorn voice_service.app:app --host $HOST --port $PORT
 Restart=on-failure
 RestartSec=3
-TimeoutStopSec=10
+TimeoutStopSec=15
 
 [Install]
 WantedBy=default.target

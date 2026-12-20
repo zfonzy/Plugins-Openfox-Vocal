@@ -12,7 +12,7 @@ Environment=PYTHONUNBUFFERED=1
 ExecStart=__WORKDIR__/.venv/bin/python -m uvicorn voice_service.app:app --host 127.0.0.1 --port 8791
 Restart=on-failure
 RestartSec=3
-TimeoutStopSec=10
+TimeoutStopSec=15
 
 [Install]
 WantedBy=default.target

@@ -91,6 +91,10 @@ function safeParse(value: string): Record<string, unknown> | null {
   }
 }
 
+export function canSpeakProgress(pluginEnabled: boolean, progressNotes: boolean, ttsEnabled: boolean): boolean {
+  return pluginEnabled && progressNotes && ttsEnabled
+}
+
 export function progressPhrase(line: string): string {
   const cleaned = line.replace(/\s+/g, ' ').trim()
   if (!cleaned) return ''

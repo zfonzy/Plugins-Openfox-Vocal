@@ -3,6 +3,9 @@ from __future__ import annotations
 import logging
 import os
 import threading
+import time
+
+import numpy as np
 from typing import Any
 from urllib.parse import quote
 
@@ -11,7 +14,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from .engines import FRENCH_VOICES, SAMPLE_RATE, EngineConfig, VoiceEngines, encode_wav
+from .barge import classify_barge_in, mic_hears_user, residual_hears_user
+from .engines import FRENCH_VOICES, SAMPLE_RATE, EngineConfig, VoiceEngines, encode_wav, resolve_voice
 from .textprep import SpeechOptions, markdown_to_speech, plain_to_speech
 
 logging.basicConfig(
@@ -51,6 +55,20 @@ class SpeechOptionsModel(BaseModel):
         )
 
 
+class BargeRequest(BaseModel):
+    text: str = ""
+
+
+class BargeListenRequest(BaseModel):
+    mic_rms: float = Field(default=0, ge=0)
+    tts_rms: float = Field(default=0, ge=0)
+    noise_floor: float = Field(default=0.012, ge=0)
+    echo_gain: float = Field(default=0.35, ge=0)
+    mic: list[float] | None = None
+    tts: list[float] | None = None
+    sample_rate: int = Field(default=16000, ge=8000, le=96000)
+
+
 class TTSRequest(BaseModel):
     text: str = Field(min_length=1)
     voice: str | None = None
@@ -74,10 +92,23 @@ def _start_warmup() -> None:
     threading.Thread(target=run, name="voice-warmup", daemon=True).start()
 
 
+def _force_exit_if_stuck() -> None:
+    time.sleep(4)
+    logger.warning("Shutdown still running after 4s; forcing process exit")
+    os._exit(0)
+
+
 @app.on_event("startup")
 def on_startup() -> None:
     if os.environ.get("OPENFOX_VOICE_NO_WARMUP") != "1":
         _start_warmup()
+
+
+@app.on_event("shutdown")
+def on_shutdown() -> None:
+    if os.environ.get("OPENFOX_VOICE_NO_WARMUP") != "1":
+        threading.Thread(target=_force_exit_if_stuck, name="voice-exit-watchdog", daemon=True).start()
+    engines.shutdown()
 
 
 @app.get("/health")
@@ -90,7 +121,26 @@ def health() -> JSONResponse:
 
 @app.get("/voices")
 def voices() -> dict[str, Any]:
-    return {"voices": FRENCH_VOICES, "default": engines.config.tts_voice, "sample_rate": SAMPLE_RATE}
+    return {"voices": FRENCH_VOICES, "default": resolve_voice(engines.config.tts_voice), "sample_rate": SAMPLE_RATE}
+
+
+@app.post("/barge")
+def barge_decision(request: BargeRequest) -> dict[str, str]:
+    return {"action": classify_barge_in(request.text), "text": request.text}
+
+
+@app.post("/barge/listen")
+def barge_listen(request: BargeListenRequest) -> dict[str, bool]:
+    if request.mic:
+        heard = residual_hears_user(
+            np.asarray(request.mic, dtype=np.float64),
+            np.asarray(request.tts or [], dtype=np.float64),
+            request.sample_rate,
+            request.noise_floor,
+        )
+    else:
+        heard = mic_hears_user(request.mic_rms, request.tts_rms, request.noise_floor, request.echo_gain)
+    return {"user": heard}
 
 
 @app.post("/stt")

@@ -76,6 +76,9 @@ function safeParse(value) {
     return null;
   }
 }
+function canSpeakProgress(pluginEnabled, progressNotes, ttsEnabled) {
+  return pluginEnabled && progressNotes && ttsEnabled;
+}
 function progressPhrase(line) {
   const cleaned = line.replace(/\s+/g, " ").trim();
   if (!cleaned) return "";
@@ -87,30 +90,39 @@ import { execFile } from "child_process";
 var DEFAULT_TOGGLES = {
   sttEnabled: true,
   ttsEnabled: true,
-  conversation: true
+  conversation: true,
+  pluginEnabled: true
 };
 var STT_KEY = "toggles.sttEnabled";
 var TTS_KEY = "toggles.ttsEnabled";
 var CONVERSATION_KEY = "toggles.conversation";
+var PLUGIN_KEY = "toggles.pluginEnabled";
 function readToggles(store) {
   const stt = store.get(STT_KEY);
   const tts = store.get(TTS_KEY);
   const conversation = store.get(CONVERSATION_KEY);
+  const plugin = store.get(PLUGIN_KEY);
   return {
     sttEnabled: stt === void 0 || stt === null ? DEFAULT_TOGGLES.sttEnabled : stt === true || stt === "true",
     ttsEnabled: tts === void 0 || tts === null ? DEFAULT_TOGGLES.ttsEnabled : tts === true || tts === "true",
-    conversation: true
+    conversation: true,
+    pluginEnabled: plugin === void 0 || plugin === null ? DEFAULT_TOGGLES.pluginEnabled : plugin === true || plugin === "true"
   };
 }
 function writeToggle(store, target, value) {
   if (target === "stt") store.set(STT_KEY, value);
   else if (target === "tts") store.set(TTS_KEY, value);
+  else if (target === "plugin") store.set(PLUGIN_KEY, value);
   else store.set(CONVERSATION_KEY, value);
   return readToggles(store);
+}
+function setPluginRunning(store, running) {
+  return writeToggle(store, "plugin", running);
 }
 function toggleValue(toggles, target) {
   if (target === "stt") return toggles.sttEnabled;
   if (target === "tts") return toggles.ttsEnabled;
+  if (target === "plugin") return toggles.pluginEnabled;
   return toggles.conversation;
 }
 var UNIT = "openfox-voice.service";
@@ -126,10 +138,10 @@ function runServiceAction(action, unit = UNIT, timeoutMs = 2e4) {
   if (!["status", "start", "stop", "restart"].includes(action)) {
     return Promise.resolve({ ok: false, output: `action inconnue: ${action}` });
   }
-  return new Promise((resolve) => {
+  const run = (systemctlAction) => new Promise((resolve) => {
     execFile(
       "systemctl",
-      ["--user", action, unit, "--no-pager", "--quiet"],
+      ["--user", systemctlAction, unit, "--no-pager", "--quiet"],
       { timeout: timeoutMs },
       (error, stdout, stderr) => {
         const output = `${stdout ?? ""}${stderr ?? ""}`.trim();
@@ -141,6 +153,10 @@ function runServiceAction(action, unit = UNIT, timeoutMs = 2e4) {
       }
     );
   });
+  if (action === "start" || action === "restart") {
+    return run("reset-failed").then(() => run(action));
+  }
+  return run(action);
 }
 
 // src/service.ts
@@ -186,15 +202,28 @@ function buildFrameUrl(options) {
     hotkey: options.hotkey,
     mic: options.inputDevice || "",
     sens: String(options.sensitivity ?? 1),
-    wake: options.wakeWord || "",
     silence: String(options.silenceMs),
     maxseconds: String(options.maxSeconds),
     stt: options.sttEnabled === false ? "0" : "1",
     tts: options.ttsEnabled === false ? "0" : "1",
-    conv: options.conversation ? "1" : "0"
+    conv: options.conversation ? "1" : "0",
+    plugin: options.pluginEnabled === false ? "0" : "1",
+    echo: options.echoTranscript === false ? "0" : "1",
+    tail: String(options.replyTailLines ?? 4),
+    fox: options.wakeWordEnabled ? "1" : "0"
   });
   const base = options.assetBase.replace(/\/+$/, "");
   return `${base}/assets/voice.html?${params.toString()}`;
+}
+function standbyTurn() {
+  return { phase: "standby", micOpen: true, synthesisAllowed: true };
+}
+function advanceTurn(turn, event) {
+  if (event === "stop" || event === "speak-end" || event === "error") return standbyTurn();
+  if (event === "capture") return { phase: "processing", micOpen: false, synthesisAllowed: true };
+  if (event === "reply") return { phase: "reply", micOpen: false, synthesisAllowed: true };
+  if (event === "speak") return { phase: "speaking", micOpen: false, synthesisAllowed: true };
+  return turn;
 }
 
 // src/settings.ts
@@ -202,7 +231,7 @@ var DEFAULT_SETTINGS = {
   serviceUrl: "http://127.0.0.1:8791",
   assetBase: "/api/plugins/openfox-voice/assets",
   language: "fr",
-  voice: "ff_siwis",
+  voice: "piper-siwis",
   speed: 1,
   autoSend: true,
   readReplies: true,
@@ -212,9 +241,12 @@ var DEFAULT_SETTINGS = {
   hotkey: "ctrl+shift+space",
   inputDevice: "",
   sensitivity: 1,
-  wakeWord: "fox",
   silenceMs: 700,
-  maxSeconds: 30
+  maxSeconds: 30,
+  echoTranscript: true,
+  replyTailLines: 4,
+  wakeWord: "fox",
+  wakeWordEnabled: false
 };
 var clamp = (value, min, max) => Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : min;
 function normalizeBaseUrl(raw) {
@@ -236,7 +268,7 @@ function normalizeSettings(raw) {
     serviceUrl: normalizeBaseUrl(values.serviceUrl),
     assetBase: typeof values.assetBase === "string" && values.assetBase.trim() ? values.assetBase.trim().replace(/\/+$/, "") : DEFAULT_SETTINGS.assetBase,
     language: typeof values.language === "string" && values.language.trim() ? values.language.trim() : "fr",
-    voice: typeof values.voice === "string" && values.voice.trim() ? values.voice.trim() : "ff_siwis",
+    voice: typeof values.voice === "string" && values.voice.trim() ? values.voice.trim() : "piper-siwis",
     speed: clamp(Number(values.speed ?? DEFAULT_SETTINGS.speed), 0.5, 2),
     autoSend: values.autoSend === void 0 ? DEFAULT_SETTINGS.autoSend : values.autoSend === true || values.autoSend === "true",
     readReplies: values.readReplies === void 0 ? true : values.readReplies === true || values.readReplies === "true",
@@ -246,9 +278,12 @@ function normalizeSettings(raw) {
     hotkey: typeof values.hotkey === "string" && values.hotkey.trim() ? values.hotkey.trim() : DEFAULT_SETTINGS.hotkey,
     inputDevice: typeof values.inputDevice === "string" ? values.inputDevice.trim() : "",
     sensitivity: clamp(Number(values.sensitivity ?? DEFAULT_SETTINGS.sensitivity), 0.5, 3),
-    wakeWord: typeof values.wakeWord === "string" ? values.wakeWord.trim() : DEFAULT_SETTINGS.wakeWord,
     silenceMs: clamp(Number(values.silenceMs ?? DEFAULT_SETTINGS.silenceMs), 300, 3e3),
-    maxSeconds: clamp(Number(values.maxSeconds ?? DEFAULT_SETTINGS.maxSeconds), 5, 300)
+    maxSeconds: clamp(Number(values.maxSeconds ?? DEFAULT_SETTINGS.maxSeconds), 5, 300),
+    echoTranscript: values.echoTranscript === void 0 ? true : values.echoTranscript === true || values.echoTranscript === "true",
+    replyTailLines: clamp(Number(values.replyTailLines ?? DEFAULT_SETTINGS.replyTailLines), 1, 12),
+    wakeWord: typeof values.wakeWord === "string" && values.wakeWord.trim() ? values.wakeWord.trim() : DEFAULT_SETTINGS.wakeWord,
+    wakeWordEnabled: values.wakeWordEnabled === true || values.wakeWordEnabled === "true"
   };
 }
 var settingsSchema = {
@@ -278,10 +313,18 @@ var settingsSchema = {
     },
     {
       key: "voice",
-      type: "text",
+      type: "select",
       label: { en: "Voice", fr: "Voix" },
-      description: { en: "Kokoro voice id, e.g. ff_siwis.", fr: "Identifiant de voix Kokoro, ex. ff_siwis." },
-      default: DEFAULT_SETTINGS.voice
+      description: {
+        en: "Piper Siwis, Pocket Estelle, or Canora Louis.",
+        fr: "Piper Siwis, Pocket Estelle ou Canora Louis."
+      },
+      default: DEFAULT_SETTINGS.voice,
+      options: [
+        { value: "piper-siwis", label: { en: "Piper Siwis", fr: "Piper Siwis" } },
+        { value: "estelle", label: { en: "Pocket Estelle", fr: "Pocket Estelle" } },
+        { value: "louis", label: { en: "Canora Louis", fr: "Canora Louis" } }
+      ]
     },
     {
       key: "speed",
@@ -362,16 +405,6 @@ var settingsSchema = {
       default: 1
     },
     {
-      key: "wakeWord",
-      type: "text",
-      label: { en: "Wake word", fr: "Mot d\u2019activation" },
-      description: {
-        en: "Only phrases containing this word are sent (e.g. \xAB Fox, \u2026 \xBB). Empty = send everything.",
-        fr: "Seules les phrases contenant ce mot sont envoy\xE9es (ex. \xAB Fox, \u2026 \xBB). Vide = tout envoyer."
-      },
-      default: "fox"
-    },
-    {
       key: "silenceMs",
       type: "number",
       label: { en: "Silence before auto-stop (ms)", fr: "Silence avant arr\xEAt auto (ms)" },
@@ -382,9 +415,52 @@ var settingsSchema = {
       type: "number",
       label: { en: "Maximum recording (s)", fr: "Dur\xE9e maximale d\u2019enregistrement (s)" },
       default: DEFAULT_SETTINGS.maxSeconds
+    },
+    {
+      key: "echoTranscript",
+      type: "boolean",
+      label: { en: "Speak the displayed phrase", fr: "Dire la phrase affich\xE9e" },
+      description: {
+        en: "The recognized sentence is shown and spoken, then sent to the model.",
+        fr: "La phrase reconnue est affich\xE9e et dite, puis envoy\xE9e au mod\xE8le."
+      },
+      default: true
+    },
+    {
+      key: "wakeWordEnabled",
+      type: "boolean",
+      label: { en: "Fox filter", fr: "Filtre \xAB fox \xBB" },
+      description: {
+        en: "Off: every finished phrase is sent. On: only a phrase containing \xAB fox \xBB is kept.",
+        fr: "D\xE9sactiv\xE9 : toute phrase termin\xE9e est envoy\xE9e. Activ\xE9 : seule une phrase contenant \xAB fox \xBB est retenue."
+      },
+      default: false
+    },
+    {
+      key: "wakeWord",
+      type: "text",
+      label: { en: "Wake word", fr: "Mot d\u2019activation" },
+      description: {
+        en: "Used only when the fox filter is on.",
+        fr: "Utilis\xE9 seulement quand le filtre fox est activ\xE9."
+      },
+      default: DEFAULT_SETTINGS.wakeWord
+    },
+    {
+      key: "replyTailLines",
+      type: "number",
+      label: { en: "Last lines read aloud", fr: "Derni\xE8res lignes lues" },
+      description: {
+        en: "Only these last prose lines of the reply are spoken. Code blocks and the thought section are skipped.",
+        fr: "Seules ces derni\xE8res lignes de prose sont lues. Les blocs de code et la section pens\xE9e sont exclus."
+      },
+      default: DEFAULT_SETTINGS.replyTailLines
     }
   ]
 };
+
+// src/index.ts
+import { readFile, writeFile } from "fs/promises";
 
 // src/spoken.ts
 var HTML_COMMENT_SUMMARY = /<!--\s*say\s*:\s*([\s\S]*?)-->/i;
@@ -401,6 +477,103 @@ function stripSpokenSummary(content) {
   return content.replace(/<!--\s*say\s*:\s*[\s\S]*?-->/gi, "").replace(/<say>[\s\S]*?<\/say>/gi, "").replace(/\n{3,}/g, "\n\n").trim();
 }
 var SPOKEN_SUMMARY_INSTRUCTION = "R\xE9ponds normalement en Markdown, puis termine par un commentaire HTML invisible de la forme <!-- say: ... --> contenant une \xE0 deux phrases en fran\xE7ais, sans Markdown, ni code, ni URL, qui r\xE9sument \xE0 l\u2019oral l\u2019essentiel de ta r\xE9ponse. Ce commentaire est lu \xE0 voix haute et n\u2019est pas affich\xE9.";
+var THINK_BLOCK = /<(think|thought|redacted_thinking|reasoning)>[\s\S]*?<\/\1>/gi;
+var THOUGHT_SECTION = /(?:^|\n)#{0,6}\s*(pens[ée]e|thought|reasoning)\b[^\n]*\n[\s\S]*?(?=\n#{1,6}\s|$)/gi;
+var FINAL_HEADING = /(?:^|\n)#{1,6}\s*(réponse finale|réponse|answer|final)\b/i;
+function stripThought(content) {
+  if (!content) return "";
+  let text = content.replace(THINK_BLOCK, "");
+  const finalAt = text.search(FINAL_HEADING);
+  if (finalAt >= 0) {
+    text = text.slice(finalAt).replace(/^\n?#{1,6}\s*(réponse finale|réponse|answer|final)\b[^\n]*/i, "");
+  } else {
+    text = text.replace(THOUGHT_SECTION, "\n");
+  }
+  return text;
+}
+function stripCodeBlocks(content) {
+  if (!content) return "";
+  return content.replace(/```[\s\S]*?```/g, "").replace(/^(?: {4}|\t).+$/gm, "");
+}
+function echoTranscript(text) {
+  return text.replace(/\s+/g, " ").trim();
+}
+function prepareUserUtterance(text) {
+  return echoTranscript(text);
+}
+function normalizeForMatch(text) {
+  return text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+}
+function isEchoOfSpoken(heard, spoken) {
+  const left = normalizeForMatch(heard);
+  const right = normalizeForMatch(spoken);
+  if (!left || !right) return false;
+  if (left === right) return true;
+  if (left.length <= 32 && right.includes(left)) return true;
+  return false;
+}
+function gateUtterance(text, wakeWordEnabled, wakeWord = "fox") {
+  const phrase = prepareUserUtterance(text);
+  if (!phrase) return null;
+  if (!wakeWordEnabled) return phrase;
+  const word = prepareUserUtterance(wakeWord).toLowerCase();
+  if (!word) return phrase;
+  const normalized = phrase.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const needle = word.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  return normalized.includes(needle) ? phrase : null;
+}
+var BULLET = /^([-*•]|\d+[.)])\s+/;
+function frenchNumber(value, feminine) {
+  const units = ["z\xE9ro", "un", "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf", "dix", "onze", "douze", "treize", "quatorze", "quinze", "seize"];
+  if (value === 1) return feminine ? "une" : "un";
+  if (value < 17) return units[value] ?? String(value);
+  if (value < 20) return `dix-${units[value - 10]}`;
+  if (value < 60) {
+    const tens = ["vingt", "trente", "quarante", "cinquante"][Math.floor(value / 10) - 2];
+    const rest = value % 10;
+    if (rest === 0) return tens;
+    if (rest === 1) return `${tens}-et-${feminine ? "une" : "un"}`;
+    return `${tens}-${frenchNumber(rest, feminine)}`;
+  }
+  return String(value);
+}
+function speakClockTime(hours, minutes) {
+  const hour = (hours % 24 + 24) % 24;
+  const minute = minutes;
+  if (hour === 0 && minute === 0) return "minuit";
+  if (hour === 12 && minute === 0) return "midi";
+  const hourWord = hour === 0 ? "z\xE9ro" : frenchNumber(hour, true);
+  const hourUnit = hour === 1 ? "heure" : "heures";
+  if (minute === 0) return `${hourWord} ${hourUnit}`;
+  return `${hourWord} ${hourUnit} ${frenchNumber(minute, true)}`;
+}
+function normalizeSpokenTimes(text) {
+  return text.replace(
+    /\b([01]?\d|2[0-3]):([0-5]\d)\b/g,
+    (_match, hours, minutes) => speakClockTime(Number(hours), Number(minutes))
+  );
+}
+function isBullet(line) {
+  return BULLET.test(line);
+}
+function selectSpokenLines(lines, tailLines) {
+  if (lines.length <= tailLines) return lines;
+  const tail = lines.slice(-tailLines);
+  const cut = lines.length - tail.length;
+  if (cut > 0 && isBullet(tail[0] ?? "") && !isBullet(lines[cut - 1] ?? "")) {
+    return [lines[cut - 1], ...tail];
+  }
+  return tail;
+}
+function speechForReply(content, tailLines = 4) {
+  const cleaned = stripSpokenSummary(stripCodeBlocks(stripThought(content)));
+  const lines = cleaned.split("\n").map((line) => line.trim()).filter((line) => line.length > 0 && !line.startsWith("```") && !/^<(think|thought|reasoning)\b/i.test(line)).filter((line) => !/^(builder|plan|build)\b/i.test(line)).filter((line) => !/builder\s*[·.•-]?\s*rappel/i.test(line)).filter((line) => !/system\s*prompt/i.test(line)).filter((line) => !/terminé,\s*je te lis la réponse/i.test(line));
+  const count = Number.isFinite(tailLines) ? Math.max(1, Math.trunc(tailLines)) : 4;
+  const tail = selectSpokenLines(lines, count).map((line) => line.replace(BULLET, ""));
+  return normalizeSpokenTimes(
+    tail.join(" ").replace(/[#>*_`|]/g, "").replace(/system\s*prompt\s*[·.•-]?\s*injecté\.?/gi, "").replace(/terminé,\s*je te lis la réponse\.?/gi, "").replace(/\s+/g, " ").trim()
+  );
+}
 function summarizeForSpeech(content, maxLength = 320) {
   const summary = extractSpokenSummary(content);
   if (summary) return summary;
@@ -423,12 +596,17 @@ function currentSettings(registry) {
   try {
     return normalizeSettings(registry.context.settings("global"));
   } catch {
-    return DEFAULT_SETTINGS;
+    return { ...DEFAULT_SETTINGS };
   }
+}
+function applyWakeOverride(settings, stored) {
+  if (stored === true || stored === "true") return { ...settings, wakeWordEnabled: true };
+  if (stored === false || stored === "false") return { ...settings, wakeWordEnabled: false };
+  return settings;
 }
 function pushProgress(text) {
   const phrase = progressPhrase(text);
-  if (!phrase) return;
+  if (!phrase || /terminé,\s*je te lis la réponse/i.test(phrase) || /system\s*prompt/i.test(phrase)) return;
   progressCursor += 1;
   progressQueue.push({ id: progressCursor, text: phrase, at: Date.now() });
   while (progressQueue.length > 25) progressQueue.shift();
@@ -436,6 +614,8 @@ function pushProgress(text) {
 function register(registry) {
   const logger = registry.context.logger;
   const store = registry.context.storage;
+  let turn = standbyTurn();
+  const effectiveSettings = () => applyWakeOverride(currentSettings(registry), store.get("wakeWordEnabled"));
   registry.registerSettings(settingsSchema);
   registry.registerAsset("assets/voice.html");
   registry.registerAsset("assets/voice.js");
@@ -443,16 +623,16 @@ function register(registry) {
   registry.registerAsset("assets/control.html");
   registry.registerAsset("assets/control.js");
   registry.registerAsset("assets/control.css");
-  registry.registerRpc("voice.settings", () => currentSettings(registry));
+  registry.registerRpc("voice.settings", () => effectiveSettings());
   registry.registerRpc("voice.state", async () => {
-    const settings = currentSettings(registry);
+    const settings = effectiveSettings();
     const toggles = readToggles(store);
     const health = await fetchHealth(settings.serviceUrl);
     return { ...toggles, settings, health };
   });
   registry.registerRpc("voice.setToggle", (params) => {
     const raw = String(params.target ?? "stt");
-    const target = raw === "tts" || raw === "conversation" ? raw : "stt";
+    const target = raw === "tts" || raw === "conversation" || raw === "plugin" ? raw : "stt";
     const current = readToggles(store);
     const flip = params.value === "toggle";
     const requested = params.value !== false && params.value !== "false";
@@ -463,7 +643,109 @@ function register(registry) {
   });
   registry.registerRpc("voice.replies", (params) => {
     const since = Number(params.since ?? 0);
-    return { items: replyQueue.filter((entry) => entry.id > since), cursor: replyCursor };
+    const pluginOn = readToggles(store).pluginEnabled;
+    return {
+      items: pluginOn ? replyQueue.filter((entry) => entry.id > since) : [],
+      cursor: replyCursor
+    };
+  });
+  registry.registerRpc("voice.prepareSpeech", (params) => {
+    const settings = currentSettings(registry);
+    const raw = typeof params.text === "string" ? params.text : "";
+    const text = speechForReply(raw, settings.replyTailLines);
+    return { text };
+  });
+  registry.registerRpc("voice.echo", (params) => {
+    const settings = currentSettings(registry);
+    const text = prepareUserUtterance(typeof params.text === "string" ? params.text : "");
+    if (!text || !settings.echoTranscript || !readToggles(store).pluginEnabled) return { text: "", speak: false };
+    return { text, speak: true };
+  });
+  registry.registerRpc("voice.setWakeFilter", async (params) => {
+    const enabled = params.value === true || params.value === "true" || params.value === "1";
+    store.set("wakeWordEnabled", enabled);
+    const voiceConfigPath = new URL("../config/voice.json", import.meta.url);
+    const raw = JSON.parse(await readFile(voiceConfigPath, "utf8"));
+    raw.wakeWord = "fox";
+    raw.wakeWordEnabled = enabled;
+    await writeFile(voiceConfigPath, `${JSON.stringify(raw, null, 2)}
+`);
+    await fetch("http://127.0.0.1:10369/api/plugins/openfox-voice/settings", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ values: { wakeWordEnabled: enabled, wakeWord: "fox" } })
+    }).catch(() => void 0);
+    logger.info("Wake filter updated", { enabled });
+    return { wakeWordEnabled: enabled, wakeWord: "fox" };
+  });
+  registry.registerRpc("voice.turn", (params) => {
+    const event = String(params.event ?? "");
+    if (event === "capture" || event === "reply" || event === "speak" || event === "speak-end" || event === "stop" || event === "error") {
+      turn = advanceTurn(turn, event);
+    }
+    return turn;
+  });
+  registry.registerRpc("voice.submit", async (params, context) => {
+    const settings = effectiveSettings();
+    const phrase = gateUtterance(
+      typeof params.text === "string" ? params.text : "",
+      settings.wakeWordEnabled,
+      settings.wakeWord
+    );
+    const sessionId = typeof params.sessionId === "string" && params.sessionId || (typeof context?.sessionId === "string" ? context.sessionId : "");
+    if (!phrase) return { ok: false, error: settings.wakeWordEnabled ? "filtre" : "vide" };
+    const spokenText = store.get("lastSpoken.text");
+    const spokenAt = store.get("lastSpoken.at");
+    if (typeof spokenText === "string" && typeof spokenAt === "number" && Date.now() - spokenAt < 15e3 && isEchoOfSpoken(phrase, spokenText)) {
+      logger.info("Voice transcript dropped as echo", { chars: phrase.length });
+      return { ok: false, error: "echo", text: phrase };
+    }
+    const sentText = store.get("lastSubmit.text");
+    const sentAt = store.get("lastSubmit.at");
+    if (typeof sentText === "string" && typeof sentAt === "number" && Date.now() - sentAt < 8e3 && isEchoOfSpoken(phrase, sentText)) {
+      logger.info("Voice transcript dropped as duplicate", { chars: phrase.length });
+      return { ok: false, error: "doublon", text: phrase };
+    }
+    if (!readToggles(store).pluginEnabled) return { ok: false, error: "arr\xEAt\xE9" };
+    if (!sessionId) return { ok: false, error: "session" };
+    turn = advanceTurn(turn, "capture");
+    store.set("lastSubmit.text", phrase);
+    store.set("lastSubmit.at", Date.now());
+    try {
+      const response = await fetch(`http://127.0.0.1:10369/api/sessions/${encodeURIComponent(sessionId)}/message`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ content: phrase })
+      });
+      if (!response.ok) {
+        turn = advanceTurn(turn, "error");
+        logger.info("Voice transcript rejected", { sessionId, chars: phrase.length, status: response.status });
+        return { ok: false, status: response.status, text: phrase };
+      }
+      logger.info("Voice transcript sent", { sessionId, chars: phrase.length, status: response.status });
+      return { ok: true, status: response.status, text: phrase };
+    } catch (error) {
+      turn = advanceTurn(turn, "error");
+      logger.warn("Voice transcript failed", { sessionId, error: String(error) });
+      return { ok: false, error: "echec", text: phrase };
+    }
+  });
+  registry.registerRpc("voice.plugin", async (params) => {
+    const settings = currentSettings(registry);
+    const action = String(params.action ?? "status");
+    let service = { ok: true, output: "" };
+    if (action === "stop") {
+      setPluginRunning(store, false);
+      if (isLocalServiceUrl(settings.serviceUrl)) service = await runServiceAction("stop");
+    } else if (action === "start") {
+      setPluginRunning(store, true);
+      if (isLocalServiceUrl(settings.serviceUrl)) service = await runServiceAction("start");
+    } else if (action === "restart") {
+      setPluginRunning(store, true);
+      if (isLocalServiceUrl(settings.serviceUrl)) service = await runServiceAction("restart");
+    }
+    logger.info("Voice plugin power", { action, serviceOk: service.ok });
+    return { action, ok: service.ok, output: service.output, ...readToggles(store) };
   });
   registry.registerRpc("voice.recordSpoken", (params) => {
     const text = typeof params.text === "string" ? params.text.slice(0, 4e3) : "";
@@ -519,7 +801,7 @@ function register(registry) {
     return { text: summary, settings };
   });
   registry.registerRpc("voice.frame", (params, context) => {
-    const settings = currentSettings(registry);
+    const settings = effectiveSettings();
     const sessionId = typeof context?.sessionId === "string" && context.sessionId || (typeof params.sessionId === "string" ? params.sessionId : "");
     if (!sessionId) {
       const node2 = {
@@ -547,14 +829,17 @@ function register(registry) {
         hotkey: settings.hotkey,
         inputDevice: settings.inputDevice,
         sensitivity: settings.sensitivity,
-        wakeWord: settings.wakeWord,
         silenceMs: settings.silenceMs,
         maxSeconds: settings.maxSeconds,
-        sttEnabled: toggles.sttEnabled,
-        ttsEnabled: toggles.ttsEnabled,
-        conversation: toggles.conversation
+        sttEnabled: toggles.pluginEnabled && toggles.sttEnabled,
+        ttsEnabled: toggles.pluginEnabled && toggles.ttsEnabled,
+        conversation: toggles.pluginEnabled && toggles.conversation,
+        pluginEnabled: toggles.pluginEnabled,
+        echoTranscript: settings.echoTranscript,
+        replyTailLines: settings.replyTailLines,
+        wakeWordEnabled: settings.wakeWordEnabled
       }),
-      height: 40,
+      height: 68,
       width: "100%"
     };
     return { content: node };
@@ -639,7 +924,7 @@ function register(registry) {
             type: "text",
             text: {
               en: "Dictation sends microphone audio to the local service (faster-whisper). Replies are read by Kokoro, either through the spoken summary written by the model or the full rendered reply.",
-              fr: "La dict\xE9e envoie l\u2019audio du micro au service local (faster-whisper). Les r\xE9ponses sont lues par Kokoro, soit via le r\xE9sum\xE9 parl\xE9 \xE9crit par le mod\xE8le, soit via la r\xE9ponse int\xE9grale rendue."
+              fr: "Bouton reconnaissance : la veille capte la phrase, l\u2019affiche, la dit, puis l\u2019envoie au mod\xE8le. Bouton synth\xE8se : seules les derni\xE8res lignes de la r\xE9ponse finale sont lues, sans code ni section pens\xE9e. Bouton arr\xEAt : coupe le plugin, un second clic le relance."
             },
             muted: true
           }
@@ -649,7 +934,8 @@ function register(registry) {
   });
   registry.registerHook("tool.completed", (payload) => {
     const settings = currentSettings(registry);
-    if (!settings.progressNotes || !readToggles(store).ttsEnabled) return;
+    const toggles = readToggles(store);
+    if (!canSpeakProgress(toggles.pluginEnabled, settings.progressNotes, toggles.ttsEnabled)) return;
     const line = buildProgressLine(payload.data);
     if (line) pushProgress(line);
     const toolName = typeof payload.data?.toolName === "string" ? payload.data.toolName : "";
@@ -666,20 +952,17 @@ function register(registry) {
     const data = payload.data ?? {};
     const segments = Array.isArray(data.segments) ? data.segments : [];
     const text = segments.filter((segment) => segment && segment.type === "text" && typeof segment.content === "string").map((segment) => String(segment.content)).join("\n").trim();
-    if (!text) return;
+    const role = typeof data.role === "string" ? data.role : "";
+    if (role && role !== "assistant") return;
+    if (!text || !readToggles(store).pluginEnabled) return;
+    const spoken = speechForReply(text, currentSettings(registry).replyTailLines);
+    if (!spoken) return;
     replyCursor += 1;
-    replyQueue.push({ id: replyCursor, text, at: Date.now() });
+    replyQueue.push({ id: replyCursor, text, spoken, at: Date.now() });
     while (replyQueue.length > 10) replyQueue.shift();
   });
   registry.registerHook("turn.completed", () => {
-    const settings = currentSettings(registry);
-    if (!settings.progressNotes || !readToggles(store).ttsEnabled) return;
-    if (recentActions.length > 0) {
-      pushProgress(`Termin\xE9 : ${recentActions.join(", ")}`);
-      recentActions.length = 0;
-    } else {
-      pushProgress("Termin\xE9, je te lis la r\xE9ponse");
-    }
+    recentActions.length = 0;
   });
   registry.registerHook("session.created", () => {
     progressQueue.length = 0;
@@ -691,7 +974,8 @@ function register(registry) {
     priority: 40,
     transform(messages, context) {
       const settings = currentSettings(registry);
-      if (!settings.readReplies || settings.readMode !== "summary" || !readToggles(store).ttsEnabled) {
+      const toggles = readToggles(store);
+      if (!toggles.pluginEnabled || !settings.readReplies || settings.readMode !== "summary" || !toggles.ttsEnabled) {
         return { messages };
       }
       const alreadyPresent = context.systemPrompt.includes("<!-- say:");

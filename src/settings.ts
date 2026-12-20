@@ -14,16 +14,19 @@ export interface VoiceSettings {
   hotkey: string
   inputDevice: string
   sensitivity: number
-  wakeWord: string
   silenceMs: number
   maxSeconds: number
+  echoTranscript: boolean
+  replyTailLines: number
+  wakeWord: string
+  wakeWordEnabled: boolean
 }
 
 export const DEFAULT_SETTINGS: VoiceSettings = {
   serviceUrl: 'http://127.0.0.1:8791',
   assetBase: '/api/plugins/openfox-voice/assets',
   language: 'fr',
-  voice: 'ff_siwis',
+  voice: 'piper-siwis',
   speed: 1,
   autoSend: true,
   readReplies: true,
@@ -33,9 +36,12 @@ export const DEFAULT_SETTINGS: VoiceSettings = {
   hotkey: 'ctrl+shift+space',
   inputDevice: '',
   sensitivity: 1,
-  wakeWord: 'fox',
   silenceMs: 700,
   maxSeconds: 30,
+  echoTranscript: true,
+  replyTailLines: 4,
+  wakeWord: 'fox',
+  wakeWordEnabled: false,
 }
 
 const clamp = (value: number, min: number, max: number): number =>
@@ -65,7 +71,7 @@ export function normalizeSettings(raw: Record<string, unknown> | undefined): Voi
         : DEFAULT_SETTINGS.assetBase,
     language:
       typeof values.language === 'string' && values.language.trim() ? values.language.trim() : 'fr',
-    voice: typeof values.voice === 'string' && values.voice.trim() ? values.voice.trim() : 'ff_siwis',
+    voice: typeof values.voice === 'string' && values.voice.trim() ? values.voice.trim() : 'piper-siwis',
     speed: clamp(Number(values.speed ?? DEFAULT_SETTINGS.speed), 0.5, 2),
     autoSend:
       values.autoSend === undefined ? DEFAULT_SETTINGS.autoSend : values.autoSend === true || values.autoSend === 'true',
@@ -77,10 +83,12 @@ export function normalizeSettings(raw: Record<string, unknown> | undefined): Voi
       typeof values.hotkey === 'string' && values.hotkey.trim() ? values.hotkey.trim() : DEFAULT_SETTINGS.hotkey,
     inputDevice: typeof values.inputDevice === 'string' ? values.inputDevice.trim() : '',
     sensitivity: clamp(Number(values.sensitivity ?? DEFAULT_SETTINGS.sensitivity), 0.5, 3),
-    wakeWord:
-      typeof values.wakeWord === 'string' ? values.wakeWord.trim() : DEFAULT_SETTINGS.wakeWord,
     silenceMs: clamp(Number(values.silenceMs ?? DEFAULT_SETTINGS.silenceMs), 300, 3000),
     maxSeconds: clamp(Number(values.maxSeconds ?? DEFAULT_SETTINGS.maxSeconds), 5, 300),
+    echoTranscript: values.echoTranscript === undefined ? true : values.echoTranscript === true || values.echoTranscript === 'true',
+    replyTailLines: clamp(Number(values.replyTailLines ?? DEFAULT_SETTINGS.replyTailLines), 1, 12),
+    wakeWord: typeof values.wakeWord === 'string' && values.wakeWord.trim() ? values.wakeWord.trim() : DEFAULT_SETTINGS.wakeWord,
+    wakeWordEnabled: values.wakeWordEnabled === true || values.wakeWordEnabled === 'true',
   }
 }
 
@@ -111,10 +119,18 @@ export const settingsSchema: PluginSettingsSchema = {
     },
     {
       key: 'voice',
-      type: 'text',
+      type: 'select',
       label: { en: 'Voice', fr: 'Voix' },
-      description: { en: 'Kokoro voice id, e.g. ff_siwis.', fr: 'Identifiant de voix Kokoro, ex. ff_siwis.' },
+      description: {
+        en: 'Piper Siwis, Pocket Estelle, or Canora Louis.',
+        fr: 'Piper Siwis, Pocket Estelle ou Canora Louis.',
+      },
       default: DEFAULT_SETTINGS.voice,
+      options: [
+        { value: 'piper-siwis', label: { en: 'Piper Siwis', fr: 'Piper Siwis' } },
+        { value: 'estelle', label: { en: 'Pocket Estelle', fr: 'Pocket Estelle' } },
+        { value: 'louis', label: { en: 'Canora Louis', fr: 'Canora Louis' } },
+      ],
     },
     {
       key: 'speed',
@@ -195,16 +211,6 @@ export const settingsSchema: PluginSettingsSchema = {
       default: 1,
     },
     {
-      key: 'wakeWord',
-      type: 'text',
-      label: { en: 'Wake word', fr: 'Mot d’activation' },
-      description: {
-        en: 'Only phrases containing this word are sent (e.g. « Fox, … »). Empty = send everything.',
-        fr: 'Seules les phrases contenant ce mot sont envoyées (ex. « Fox, … »). Vide = tout envoyer.',
-      },
-      default: 'fox',
-    },
-    {
       key: 'silenceMs',
       type: 'number',
       label: { en: 'Silence before auto-stop (ms)', fr: 'Silence avant arrêt auto (ms)' },
@@ -215,6 +221,46 @@ export const settingsSchema: PluginSettingsSchema = {
       type: 'number',
       label: { en: 'Maximum recording (s)', fr: 'Durée maximale d’enregistrement (s)' },
       default: DEFAULT_SETTINGS.maxSeconds,
+    },
+    {
+      key: 'echoTranscript',
+      type: 'boolean',
+      label: { en: 'Speak the displayed phrase', fr: 'Dire la phrase affichée' },
+      description: {
+        en: 'The recognized sentence is shown and spoken, then sent to the model.',
+        fr: 'La phrase reconnue est affichée et dite, puis envoyée au modèle.',
+      },
+      default: true,
+    },
+    {
+      key: 'wakeWordEnabled',
+      type: 'boolean',
+      label: { en: 'Fox filter', fr: 'Filtre « fox »' },
+      description: {
+        en: 'Off: every finished phrase is sent. On: only a phrase containing « fox » is kept.',
+        fr: 'Désactivé : toute phrase terminée est envoyée. Activé : seule une phrase contenant « fox » est retenue.',
+      },
+      default: false,
+    },
+    {
+      key: 'wakeWord',
+      type: 'text',
+      label: { en: 'Wake word', fr: 'Mot d’activation' },
+      description: {
+        en: 'Used only when the fox filter is on.',
+        fr: 'Utilisé seulement quand le filtre fox est activé.',
+      },
+      default: DEFAULT_SETTINGS.wakeWord,
+    },
+    {
+      key: 'replyTailLines',
+      type: 'number',
+      label: { en: 'Last lines read aloud', fr: 'Dernières lignes lues' },
+      description: {
+        en: 'Only these last prose lines of the reply are spoken. Code blocks and the thought section are skipped.',
+        fr: 'Seules ces dernières lignes de prose sont lues. Les blocs de code et la section pensée sont exclus.',
+      },
+      default: DEFAULT_SETTINGS.replyTailLines,
     },
   ],
 }

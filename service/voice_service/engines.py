@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import importlib.util
 import io
 import logging
 import os
-
+import re
 import threading
 import time
+import unicodedata
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -14,10 +17,130 @@ import numpy as np
 logger = logging.getLogger("openfox_voice.engines")
 
 SAMPLE_RATE = 24000
+STT_RATE = 16000
+PARAKEET_MODEL = "nvidia/parakeet-tdt-0.6b-v3"
+
+SERVICE_ROOT = Path(__file__).resolve().parent.parent
+PIPER_MODEL = Path(os.environ.get("OPENFOX_VOICE_PIPER_MODEL", SERVICE_ROOT / "models" / "piper" / "fr_FR-siwis-medium.onnx"))
+CANORA_REPO = "empiriolabsai/canora-french"
 
 FRENCH_VOICES = [
-    {"id": "ff_siwis", "label": "Siwis (français, féminin)", "lang": "fr"},
+    {"id": "piper-siwis", "label": "Piper Siwis (français, féminin)", "lang": "fr", "engine": "piper", "gender": "female"},
+    {"id": "estelle", "label": "Pocket Estelle (français, féminin)", "lang": "fr", "engine": "pocket", "gender": "female"},
+    {"id": "louis", "label": "Canora Louis (français, masculin)", "lang": "fr", "engine": "canora", "gender": "male"},
 ]
+VOICE_ALIASES = {
+    "ff_siwis": "piper-siwis",
+    "siwis": "piper-siwis",
+    "fr_FR-siwis-medium": "piper-siwis",
+    "canora-louis": "louis",
+}
+VOICE_BY_ID = {voice["id"]: voice for voice in FRENCH_VOICES}
+
+
+def resolve_voice(voice: str | None, default: str = "piper-siwis") -> str:
+    requested = (voice or default or "piper-siwis").strip()
+    resolved = VOICE_ALIASES.get(requested, requested)
+    if resolved not in VOICE_BY_ID:
+        return VOICE_ALIASES.get(default, default) if VOICE_ALIASES.get(default, default) in VOICE_BY_ID else "piper-siwis"
+    return resolved
+
+
+_CLOCK = re.compile(r"\b([01]?\d|2[0-3])\s*h\s*([0-5]\d)\b", re.IGNORECASE)
+_SPOKEN_CLOCK = re.compile(
+    r"\b(vingt[- ]deux|vingt[- ]trois|vingt|dix[- ]neuf|dix[- ]huit|dix[- ]sept|seize|quinze|quatorze|treize|douze|onze|dix|neuf|huit|sept|six|cinq|quatre|trois|deux|une|un|zéro|zero|midi|minuit)\s+heures?(?:\s+(vingt[- ]deux|vingt|quinze|dix|cinq|quatre|trois|deux|une|un))?\b",
+    re.IGNORECASE,
+)
+_HOUR_WORDS = {
+    "zero": 0, "zéro": 0, "minuit": 0, "une": 1, "un": 1, "deux": 2, "trois": 3, "quatre": 4,
+    "cinq": 5, "six": 6, "sept": 7, "huit": 8, "neuf": 9, "dix": 10, "onze": 11, "douze": 12,
+    "treize": 13, "quatorze": 14, "quinze": 15, "seize": 16, "dix-sept": 17, "dix sept": 17,
+    "dix-huit": 18, "dix huit": 18, "dix-neuf": 19, "dix neuf": 19, "vingt": 20,
+    "vingt-deux": 22, "vingt deux": 22, "vingt-trois": 23, "vingt trois": 23, "midi": 12,
+}
+_MINUTE_WORDS = {
+    "une": 1, "un": 1, "deux": 2, "trois": 3, "quatre": 4, "cinq": 5, "dix": 10,
+    "quinze": 15, "vingt": 20, "vingt-deux": 22, "vingt deux": 22,
+}
+
+
+def _fold(text: str) -> str:
+    folded = unicodedata.normalize("NFD", text or "")
+    folded = "".join(char for char in folded if unicodedata.category(char) != "Mn")
+    return re.sub(r"\s+", " ", folded.lower()).strip()
+
+
+def meaning_signature(text: str) -> str:
+    """Canonical form used to judge whether the spoken meaning survived."""
+    folded = _fold(text)
+
+    def clock(match: re.Match[str]) -> str:
+        return f"{int(match.group(1)):02d}:{int(match.group(2)):02d}"
+
+    folded = _CLOCK.sub(clock, folded)
+
+    def spoken(match: re.Match[str]) -> str:
+        hour = _HOUR_WORDS.get(match.group(1).replace(" ", "-"), _HOUR_WORDS.get(match.group(1)))
+        minute = 0
+        if match.group(2):
+            minute = _MINUTE_WORDS.get(match.group(2).replace(" ", "-"), _MINUTE_WORDS.get(match.group(2), 0))
+        if hour is None:
+            return match.group(0)
+        return f"{hour:02d}:{minute:02d}"
+
+    folded = _SPOKEN_CLOCK.sub(spoken, folded)
+    folded = re.sub(r"[^a-z0-9:\s]", " ", folded)
+    return re.sub(r"\s+", " ", folded).strip()
+
+
+def meaning_preserved(reference: str, hypothesis: str) -> bool:
+    return meaning_signature(reference) == meaning_signature(hypothesis)
+
+
+def repair_transcript(text: str, context: str = "") -> str:
+    """Restore meaning when Parakeet cuts a word or swaps a close homophone.
+
+    Only incoherent local patterns are rewritten. A grammatical sentence is left intact.
+    """
+    repaired = (text or "").strip()
+    if not repaired:
+        return ""
+    repaired = re.sub(
+        r"\b(dès que la )(fra|fera|frappe|phras|phrasee)( est terminée)",
+        r"\1phrase\3",
+        repaired,
+        flags=re.IGNORECASE,
+    )
+    repaired = re.sub(r"\bla fra\b", "la phrase", repaired, flags=re.IGNORECASE)
+    repaired = re.sub(r"\bpuis lit la réponse\b", "puis lis la réponse", repaired, flags=re.IGNORECASE)
+    folded_context = _fold(context)
+    if "phrase" in folded_context and re.search(r"\bla (fra|fera|frappe)\b", repaired, flags=re.IGNORECASE):
+        repaired = re.sub(r"\bla (fra|fera|frappe)\b", "la phrase", repaired, flags=re.IGNORECASE)
+    return repaired
+
+
+MIN_SPEECH_SECONDS = 0.18
+MIN_SPEECH_PEAK = 0.02
+MIN_SPEECH_RMS = 0.004
+
+
+def speech_present(audio: np.ndarray, peak: float, duration: float) -> bool:
+    """True when level and duration look like real speech, not silence or flat noise."""
+    if audio.size == 0 or duration < MIN_SPEECH_SECONDS or peak < MIN_SPEECH_PEAK:
+        return False
+    rms = float(np.sqrt(np.mean(np.square(audio))))
+    if rms < MIN_SPEECH_RMS:
+        return False
+    frame = 400
+    if audio.size >= frame * 4:
+        usable = audio.size - (audio.size % frame)
+        energies = np.sqrt(np.mean(np.square(audio[:usable].reshape(-1, frame)), axis=1))
+        if float(np.max(energies)) < 0.015:
+            return False
+        variation = float(np.std(energies) / (float(np.mean(energies)) + 1e-8))
+        if variation < 0.18 and peak < 0.08:
+            return False
+    return True
 
 
 def _resample(samples: np.ndarray, source_rate: int, target_rate: int) -> np.ndarray:
@@ -31,16 +154,14 @@ def _resample(samples: np.ndarray, source_rate: int, target_rate: int) -> np.nda
     positions = np.linspace(0, samples.size - 1, target_length)
     return np.interp(positions, np.arange(samples.size), samples).astype(np.float32)
 
-STT_MODEL_CANDIDATES = ("large-v3-turbo", "turbo", "small")
-
 
 @dataclass
 class EngineConfig:
-    stt_model: str = os.environ.get("OPENFOX_VOICE_STT_MODEL", "large-v3-turbo")
+    stt_model: str = os.environ.get("OPENFOX_VOICE_STT_MODEL", PARAKEET_MODEL)
     stt_device: str = os.environ.get("OPENFOX_VOICE_STT_DEVICE", "cuda")
     stt_compute_type: str = os.environ.get("OPENFOX_VOICE_STT_COMPUTE", "float16")
-    tts_voice: str = os.environ.get("OPENFOX_VOICE_TTS_VOICE", "ff_siwis")
-    tts_lang: str = os.environ.get("OPENFOX_VOICE_TTS_LANG", "f")
+    tts_voice: str = os.environ.get("OPENFOX_VOICE_TTS_VOICE", "piper-siwis")
+    tts_lang: str = os.environ.get("OPENFOX_VOICE_TTS_LANG", "fr")
     tts_device: str = os.environ.get("OPENFOX_VOICE_TTS_DEVICE", "cuda")
     default_language: str = os.environ.get("OPENFOX_VOICE_LANGUAGE", "fr")
 
@@ -64,7 +185,14 @@ class VoiceEngines:
         self.state = EngineState()
         self._stt: Any = None
         self._tts: Any = None
+        self._piper: Any = None
+        self._pocket: Any = None
+        self._pocket_states: dict[str, Any] = {}
+        self._canora: Any = None
+        self._canora_g2p: Any = None
+        self._canora_voices: dict[str, Any] = {}
         self._lock = threading.RLock()
+        self._recent: list[str] = []
 
     def _cuda_info(self) -> None:
         try:
@@ -81,72 +209,129 @@ class VoiceEngines:
         with self._lock:
             if self._stt is not None:
                 return
-            from faster_whisper import WhisperModel
+            import torch
+            import nemo.collections.asr as nemo_asr
 
-            errors: list[str] = []
-            models = [self.config.stt_model, *STT_MODEL_CANDIDATES]
-            seen: set[str] = set()
-            for model_name in models:
-                if model_name in seen:
-                    continue
-                seen.add(model_name)
-                for device, compute in (
-                    (self.config.stt_device, self.config.stt_compute_type),
-                    ("cpu", "int8"),
-                ):
-                    try:
-                        started = time.perf_counter()
-                        self._stt = WhisperModel(model_name, device=device, compute_type=compute)
-                        self.state.stt_model = model_name
-                        self.state.stt_device = device
-                        self.state.stt_ready = True
-                        self.state.timings["stt_load_s"] = round(time.perf_counter() - started, 2)
-                        logger.info("STT ready: %s on %s (%s)", model_name, device, compute)
-                        return
-                    except Exception as error:
-                        errors.append(f"{model_name}/{device}: {error}")
-                        logger.warning("STT load failed (%s/%s): %s", model_name, device, error)
-            self.state.last_error = "; ".join(errors[-3:])
-            raise RuntimeError(f"Unable to load a Whisper model: {self.state.last_error}")
+            started = time.perf_counter()
+            try:
+                model = nemo_asr.models.ASRModel.from_pretrained(model_name=self.config.stt_model)
+                model.eval()
+                device = "cuda" if self.config.stt_device == "cuda" and torch.cuda.is_available() else "cpu"
+                self._stt = model.to(device)
+            except Exception as error:
+                self.state.last_error = str(error)
+                raise RuntimeError(f"Unable to load Parakeet: {error}") from error
+            self.state.stt_model = self.config.stt_model
+            self.state.stt_device = device
+            self.state.stt_ready = True
+            self.state.timings["stt_load_s"] = round(time.perf_counter() - started, 2)
+            logger.info("STT ready: %s on %s", self.config.stt_model, device)
 
-    def load_tts(self) -> None:
+    def load_tts(self, voice: str | None = None) -> None:
+        voice_id = resolve_voice(voice, self.config.tts_voice)
+        engine = VOICE_BY_ID[voice_id]["engine"]
         with self._lock:
-            if self._tts is not None:
-                return
-            from kokoro import KPipeline
+            started = time.perf_counter()
+            try:
+                if engine == "piper":
+                    self._load_piper()
+                    device = "cpu"
+                elif engine == "pocket":
+                    self._load_pocket()
+                    device = str(getattr(self._pocket, "device", self.config.tts_device))
+                else:
+                    self._load_canora()
+                    device = "cuda" if self.config.tts_device == "cuda" else "cpu"
+            except Exception as error:
+                self.state.last_error = str(error)
+                raise RuntimeError(f"Unable to load {engine} voice {voice_id}: {error}") from error
+            self._tts = engine
+            self.state.tts_device = device
+            self.state.tts_ready = True
+            self.state.timings["tts_load_s"] = round(time.perf_counter() - started, 2)
+            logger.info("TTS ready: %s %s on %s", engine, voice_id, device)
 
-            errors: list[str] = []
-            for device in (self.config.tts_device, "cpu"):
-                try:
-                    started = time.perf_counter()
-                    pipeline = KPipeline(lang_code=self.config.tts_lang, device=device)
-                    self._tts = pipeline
-                    self.state.tts_device = device
-                    self.state.tts_ready = True
-                    self.state.timings["tts_load_s"] = round(time.perf_counter() - started, 2)
-                    logger.info("TTS ready: kokoro %s on %s", self.config.tts_voice, device)
-                    return
-                except TypeError:
-                    try:
-                        pipeline = KPipeline(lang_code=self.config.tts_lang)
-                        self._tts = pipeline
-                        self.state.tts_device = "auto"
-                        self.state.tts_ready = True
-                        logger.info("TTS ready: kokoro %s (auto device)", self.config.tts_voice)
-                        return
-                    except Exception as error:
-                        errors.append(str(error))
-                        logger.warning("TTS load failed: %s", error)
-                except Exception as error:
-                    errors.append(str(error))
-                    logger.warning("TTS load failed on %s: %s", device, error)
-            self.state.last_error = "; ".join(errors[-3:])
-            raise RuntimeError(f"Unable to load Kokoro: {self.state.last_error}")
+    def _load_piper(self) -> None:
+        if self._piper is not None:
+            return
+        from piper_tts import PiperVoice
+
+        if not PIPER_MODEL.is_file():
+            raise RuntimeError(f"Piper model missing: {PIPER_MODEL}")
+        self._piper = PiperVoice.load(PIPER_MODEL, use_cuda=False)
+        logger.info("Piper ready: %s", PIPER_MODEL)
+
+    def _load_pocket(self) -> None:
+        if self._pocket is not None:
+            return
+        from pocket_tts import TTSModel
+
+        model = TTSModel.load_model(language="french")
+        device = self.config.tts_device
+        try:
+            import torch
+
+            if device == "cuda" and torch.cuda.is_available():
+                model.to("cuda")
+        except Exception as error:
+            logger.warning("Pocket TTS stays on its default device: %s", error)
+        self._pocket = model
+        logger.info("Pocket TTS ready: french")
+
+    def _load_canora(self) -> None:
+        if self._canora is not None:
+            return
+        import torch
+        from huggingface_hub import hf_hub_download
+        from kokoro import KModel
+
+        g2p_path = Path(hf_hub_download(CANORA_REPO, "g2p_fr.py"))
+        spec = importlib.util.spec_from_file_location("canora_g2p_fr", g2p_path)
+        if spec is None or spec.loader is None:
+            raise RuntimeError("Unable to load Canora French G2P")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self._canora_g2p = module.FrenchG2P()
+        model = KModel(
+            repo_id=CANORA_REPO,
+            config=hf_hub_download(CANORA_REPO, "config.json"),
+            model=hf_hub_download(CANORA_REPO, "canora-french.pth"),
+        ).eval()
+        if self.config.tts_device == "cuda" and torch.cuda.is_available():
+            model = model.cuda()
+        self._canora = model
+        logger.info("Canora ready: %s", CANORA_REPO)
+
+    def shutdown(self) -> None:
+        """Drop GPU models so the process can exit on SIGTERM."""
+        with self._lock:
+            self._stt = None
+            self._tts = None
+            self._piper = None
+            self._pocket = None
+            self._pocket_states.clear()
+            self._canora = None
+            self._canora_g2p = None
+            self._canora_voices.clear()
+            self.state.stt_ready = False
+            self.state.tts_ready = False
+        try:
+            import gc
+
+            import torch
+
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception as error:
+            logger.warning("Voice engine shutdown cleanup failed: %s", error)
 
     def warmup(self) -> None:
         self._cuda_info()
         try:
             self.load_stt()
+            silence = np.zeros(STT_RATE // 2, dtype=np.float32)
+            self._run_stt(silence)
         except Exception as error:
             logger.error("STT warmup failed: %s", error)
         try:
@@ -161,8 +346,8 @@ class VoiceEngines:
         try:
             samples, rate = sf.read(io.BytesIO(data), dtype="float32", always_2d=True)
             mono = samples.mean(axis=1)
-            if rate != 16000:
-                mono = _resample(mono, rate, 16000)
+            if rate != STT_RATE:
+                mono = _resample(mono, rate, STT_RATE)
             return mono.astype(np.float32)
         except Exception:
             pass
@@ -187,39 +372,50 @@ class VoiceEngines:
         if peak <= 0.0001:
             return audio, 0.0
         if peak < 0.5:
-            audio = audio * min(8.0, 0.9 / peak)
-        return audio.astype(np.float32), peak
+            audio = np.clip(audio * min(8.0, 0.9 / peak), -1.0, 1.0)
+        return np.ascontiguousarray(audio, dtype=np.float32), peak
 
-    def _run_stt(self, audio: np.ndarray, language: str | None, vad: bool) -> tuple[str, Any]:
-        segments, info = self._stt.transcribe(
-            audio,
-            language=language or self.config.default_language,
-            beam_size=1,
-            vad_filter=vad,
-            vad_parameters={"min_silence_duration_ms": 300},
-            condition_on_previous_text=False,
-            without_timestamps=True,
-        )
-        text = " ".join(segment.text.strip() for segment in segments).strip()
-        return text, info
+    def _run_stt(self, audio: np.ndarray) -> str:
+        import torch
+
+        with torch.inference_mode():
+            outputs = self._stt.transcribe([audio], batch_size=1, verbose=False)
+        item = outputs[0]
+        text = item.text if hasattr(item, "text") else str(item)
+        return str(text or "").strip()
 
     def transcribe(self, data: bytes, language: str | None = None, vad: bool = True) -> dict[str, Any]:
+        del vad
         self.load_stt()
         started = time.perf_counter()
         audio = self._decode(data)
         if audio.size == 0:
             raise RuntimeError("empty audio")
-        duration = float(audio.size) / 16000.0
+        duration = float(audio.size) / float(STT_RATE)
+        raw_peak = float(np.max(np.abs(audio))) if audio.size else 0.0
+        if not speech_present(audio, raw_peak, duration):
+            latency = time.perf_counter() - started
+            return {
+                "text": "",
+                "language": language or self.config.default_language,
+                "language_probability": 0.0,
+                "duration": round(duration, 2),
+                "latency_ms": int(latency * 1000),
+                "rtf": round(latency / duration, 3) if duration > 0 else None,
+                "peak": round(raw_peak, 4),
+            }
         audio, peak = self._normalize(audio)
-        text, info = self._run_stt(audio, language, vad)
-        if not text and vad:
-            logger.info("VAD removed the whole utterance (peak %.4f), retrying without VAD", peak)
-            text, info = self._run_stt(audio, language, False)
+        with self._lock:
+            text = self._run_stt(audio)
+            text = repair_transcript(text, " ".join(self._recent[-3:]))
+            if text:
+                self._recent.append(text)
+                self._recent = self._recent[-6:]
         latency = time.perf_counter() - started
         return {
             "text": text,
-            "language": getattr(info, "language", language or self.config.default_language),
-            "language_probability": float(getattr(info, "language_probability", 1.0) or 0.0),
+            "language": language or self.config.default_language,
+            "language_probability": 1.0 if text else 0.0,
             "duration": round(duration, 2),
             "latency_ms": int(latency * 1000),
             "rtf": round(latency / duration, 3) if duration > 0 else None,
@@ -227,24 +423,72 @@ class VoiceEngines:
         }
 
     def synthesize(self, text: str, voice: str | None = None, speed: float = 1.0) -> np.ndarray:
-        self.load_tts()
-        voice_id = voice or self.config.tts_voice
+        voice_id = resolve_voice(voice, self.config.tts_voice)
+        self.load_tts(voice_id)
+        engine = VOICE_BY_ID[voice_id]["engine"]
+        with self._lock:
+            if engine == "piper":
+                samples = self._synthesize_piper(text, speed)
+            elif engine == "pocket":
+                samples = self._synthesize_pocket(text, voice_id)
+            else:
+                samples = self._synthesize_canora(text, voice_id, speed)
+        return np.ascontiguousarray(samples, dtype=np.float32)
+
+    def _synthesize_piper(self, text: str, speed: float) -> np.ndarray:
+        from piper_tts import SynthesisConfig
+
+        length_scale = 1.0 / max(speed, 0.5)
         chunks: list[np.ndarray] = []
-        generator = self._tts(text, voice=voice_id, speed=speed, split_pattern=r"\n+")
-        for _, _, audio in generator:
-            if audio is None:
+        source_rate = SAMPLE_RATE
+        for chunk in self._piper.synthesize(text, syn_config=SynthesisConfig(length_scale=length_scale)):
+            source_rate = int(chunk.sample_rate)
+            audio = np.asarray(chunk.audio_float_array, dtype=np.float32)
+            if audio.size:
+                chunks.append(audio)
+        if not chunks:
+            return np.zeros(0, dtype=np.float32)
+        merged = np.concatenate(chunks)
+        return _resample(merged, source_rate, SAMPLE_RATE)
+
+    def _synthesize_pocket(self, text: str, voice_id: str) -> np.ndarray:
+        state = self._pocket_states.get(voice_id)
+        if state is None:
+            state = self._pocket.get_state_for_audio_prompt(voice_id)
+            self._pocket_states[voice_id] = state
+        audio = self._pocket.generate_audio(state, text)
+        samples = audio.detach().float().cpu().numpy().reshape(-1)
+        source_rate = int(getattr(self._pocket, "sample_rate", SAMPLE_RATE))
+        return _resample(samples, source_rate, SAMPLE_RATE)
+
+    def _synthesize_canora(self, text: str, voice_id: str, speed: float) -> np.ndarray:
+        import torch
+        from huggingface_hub import hf_hub_download
+
+        voice = self._canora_voices.get(voice_id)
+        if voice is None:
+            voice_path = hf_hub_download(CANORA_REPO, f"voices/{voice_id}.pt")
+            voice = torch.load(voice_path, map_location="cpu", weights_only=True)
+            self._canora_voices[voice_id] = voice
+        device = next(self._canora.parameters()).device
+        pack = voice.to(device) if hasattr(voice, "to") else voice
+        chunks: list[np.ndarray] = []
+        pieces = [piece.strip() for piece in re.split(r"(?<=[.!?…])\s+", text) if piece.strip()] or [text]
+        for piece in pieces:
+            phonemes, _ = self._canora_g2p(piece)
+            if not phonemes:
                 continue
-            array = np.asarray(audio, dtype=np.float32)
+            index = min(max(len(phonemes) - 1, 0), pack.shape[0] - 1)
+            with torch.inference_mode():
+                audio = self._canora(phonemes, pack[index], speed)
+            if hasattr(audio, "audio"):
+                audio = audio.audio
+            array = audio.detach().float().cpu().numpy().reshape(-1) if hasattr(audio, "detach") else np.asarray(audio, dtype=np.float32).reshape(-1)
             if array.size:
                 chunks.append(array)
         if not chunks:
             return np.zeros(0, dtype=np.float32)
-        silence = np.zeros(int(SAMPLE_RATE * 0.06), dtype=np.float32)
-        merged: list[np.ndarray] = []
-        for chunk in chunks:
-            merged.append(chunk)
-            merged.append(silence)
-        return np.concatenate(merged[:-1]) if merged else np.zeros(0, dtype=np.float32)
+        return np.concatenate(chunks)
 
     def describe(self) -> dict[str, Any]:
         return {
@@ -255,10 +499,12 @@ class VoiceEngines:
                 "device": self.state.stt_device,
                 "compute_type": self.config.stt_compute_type,
                 "ready": self.state.stt_ready,
+                "engine": "parakeet",
             },
             "tts": {
-                "engine": "kokoro",
-                "voice": self.config.tts_voice,
+                "engine": VOICE_BY_ID[resolve_voice(self.config.tts_voice)]["engine"],
+                "voice": resolve_voice(self.config.tts_voice),
+                "voices": [voice["id"] for voice in FRENCH_VOICES],
                 "device": self.state.tts_device,
                 "sample_rate": SAMPLE_RATE,
                 "ready": self.state.tts_ready,

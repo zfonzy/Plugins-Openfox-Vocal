@@ -1,0 +1,31 @@
+{
+  "serviceUrl": "http://127.0.0.1:8791",
+  "assetBase": "/api/plugins/openfox-voice/assets",
+  "language": "fr",
+  "voice": "piper-siwis",
+  "speed": 1,
+  "autoSend": true,
+  "readReplies": true,
+  "readMode": "full",
+  "readCode": false,
+  "progressNotes": true,
+  "hotkey": "ctrl+shift+space",
+  "inputDevice": "",
+  "sensitivity": 1,
+  "wakeWord": "fox",
+  "wakeWordEnabled": false,
+  "silenceMs": 700,
+  "maxSeconds": 30,
+  "echoTranscript": true,
+  "replyTailLines": 4,
+  "stt": {
+    "engine": "parakeet",
+    "model": "nvidia/parakeet-tdt-0.6b-v3"
+  },
+  "tts": {
+    "engine": "piper",
+    "model": "fr_FR-siwis-medium",
+    "voice": "piper-siwis",
+    "voices": ["piper-siwis", "estelle", "louis"]
+  }
+}
