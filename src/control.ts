@@ -24,16 +24,18 @@ export interface ToggleStore {
   set(key: string, value: boolean): void
 }
 
+function storedFlag(value: unknown, fallback: boolean): boolean {
+  if (value === undefined || value === null) return fallback
+  if (value === false || value === 'false' || value === 0 || value === '0') return false
+  return value === true || value === 'true' || value === 1 || value === '1'
+}
+
 export function readToggles(store: ToggleStore): VoiceToggles {
-  const stt = store.get(STT_KEY)
-  const tts = store.get(TTS_KEY)
-  const conversation = store.get(CONVERSATION_KEY)
-  const plugin = store.get(PLUGIN_KEY)
   return {
-    sttEnabled: stt === undefined || stt === null ? DEFAULT_TOGGLES.sttEnabled : stt === true || stt === 'true',
-    ttsEnabled: tts === undefined || tts === null ? DEFAULT_TOGGLES.ttsEnabled : tts === true || tts === 'true',
+    sttEnabled: storedFlag(store.get(STT_KEY), DEFAULT_TOGGLES.sttEnabled),
+    ttsEnabled: storedFlag(store.get(TTS_KEY), DEFAULT_TOGGLES.ttsEnabled),
     conversation: true,
-    pluginEnabled: plugin === undefined || plugin === null ? DEFAULT_TOGGLES.pluginEnabled : plugin === true || plugin === 'true',
+    pluginEnabled: storedFlag(store.get(PLUGIN_KEY), DEFAULT_TOGGLES.pluginEnabled),
   }
 }
 
@@ -56,6 +58,10 @@ export function toggleValue(toggles: VoiceToggles, target: ToggleTarget): boolea
   if (target === 'tts') return toggles.ttsEnabled
   if (target === 'plugin') return toggles.pluginEnabled
   return toggles.conversation
+}
+
+export function recognitionOpen(toggles: VoiceToggles): boolean {
+  return toggles.pluginEnabled && toggles.sttEnabled
 }
 
 export type ServiceAction = 'status' | 'start' | 'stop' | 'restart'

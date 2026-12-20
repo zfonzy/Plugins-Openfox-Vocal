@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.0.0
+
+### Refonte de la conversation
+
+- Micro prioritaire avec capture `AudioWorklet` et annulation d'écho hors du thread principal.
+- « Stop » coupe uniquement la synthèse, sans annuler la tâche OpenFox.
+- File de lecture avec trois phrases préchargées et rejection des événements obsolètes.
+- Réponses intégrales via `/render`, dédupliquées par `messageId`.
+- Envois dédupliqués par `utteranceId` et suppression des anciens filtres `fox` et anti-écho textuels.
+- Moteurs documentés : Parakeet pour la reconnaissance, Piper/Pocket TTS/Canora pour la synthèse.
+- Diagnostic de l’ancien chemin consigné dans `docs/diagnostic-ancien-chemin.md` : mesure CPU de
+  `cancelTtsEcho`/`refineEcho`, TTS séquentiel, risques de reprise et remplacements validés.
+
 ## 1.11.0
 
 ### Corrigé (critique)
@@ -31,10 +44,6 @@
 - La conversation continue est toujours active (plus d'interrupteur dédié).
 - Textes de statut neutres : « Parlez quand vous voulez », « Je vous écoute… », « Envoyé · réponse
   en cours », « Voix… ».
-
-### Ajouté
-
-- Auteur : **Neo035**.
 
 ## 1.8.0
 

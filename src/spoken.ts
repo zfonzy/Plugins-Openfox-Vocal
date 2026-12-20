@@ -18,11 +18,6 @@ export function stripSpokenSummary(content: string): string {
     .trim()
 }
 
-export const SPOKEN_SUMMARY_INSTRUCTION =
-  'Réponds normalement en Markdown, puis termine par un commentaire HTML invisible de la forme ' +
-  '<!-- say: ... --> contenant une à deux phrases en français, sans Markdown, ni code, ni URL, ' +
-  'qui résument à l’oral l’essentiel de ta réponse. Ce commentaire est lu à voix haute et n’est pas affiché.'
-
 export function splitSentences(text: string, maxLength = 220): string[] {
   const normalized = text.replace(/\s+/g, ' ').trim()
   if (!normalized) return []
@@ -50,8 +45,7 @@ export function splitSentences(text: string, maxLength = 220): string[] {
 }
 
 const THINK_BLOCK = /<(think|thought|redacted_thinking|reasoning)>[\s\S]*?<\/\1>/gi
-const THOUGHT_SECTION =
-  /(?:^|\n)#{0,6}\s*(pens[ée]e|thought|reasoning)\b[^\n]*\n[\s\S]*?(?=\n#{1,6}\s|$)/gi
+const THOUGHT_SECTION = /(?:^|\n)#{0,6}\s*(pens[ée]e|thought|reasoning)\b[^\n]*\n[\s\S]*?(?=\n#{1,6}\s|$)/gi
 const FINAL_HEADING = /(?:^|\n)#{1,6}\s*(réponse finale|réponse|answer|final)\b/i
 
 export function stripThought(content: string): string {
@@ -66,17 +60,8 @@ export function stripThought(content: string): string {
   return text
 }
 
-export function stripCodeBlocks(content: string): string {
-  if (!content) return ''
-  return content.replace(/```[\s\S]*?```/g, '').replace(/^(?: {4}|\t).+$/gm, '')
-}
-
-export function echoTranscript(text: string): string {
-  return text.replace(/\s+/g, ' ').trim()
-}
-
 export function prepareUserUtterance(text: string): string {
-  return echoTranscript(text)
+  return text.replace(/\s+/g, ' ').trim()
 }
 
 export function normalizeForMatch(text: string): string {
@@ -99,31 +84,6 @@ export function stopSynthesis(playback: SpeechPlayback): SpeechPlayback {
   return { speaking: false, queue: [], micOpen: true }
 }
 
-export function isEchoOfSpoken(heard: string, spoken: string): boolean {
-  const left = normalizeForMatch(heard)
-  const right = normalizeForMatch(spoken)
-  if (!left || !right) return false
-  if (left === right) return true
-  if (left.length <= 32 && right.includes(left)) return true
-  return false
-}
-
-export function gateUtterance(text: string, wakeWordEnabled: boolean, wakeWord = 'fox'): string | null {
-  const phrase = prepareUserUtterance(text)
-  if (!phrase) return null
-  if (!wakeWordEnabled) return phrase
-  const word = prepareUserUtterance(wakeWord).toLowerCase()
-  if (!word) return phrase
-  const normalized = phrase
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-  const needle = word.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-  return normalized.includes(needle) ? phrase : null
-}
-
-const BULLET = /^([-*•]|\d+[.)])\s+/
-
 function frenchNumber(value: number, feminine: boolean): string {
   const units = ['zéro', 'un', 'deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'huit', 'neuf', 'dix', 'onze', 'douze', 'treize', 'quatorze', 'quinze', 'seize']
   if (value === 1) return feminine ? 'une' : 'un'
@@ -141,13 +101,12 @@ function frenchNumber(value: number, feminine: boolean): string {
 
 export function speakClockTime(hours: number, minutes: number): string {
   const hour = ((hours % 24) + 24) % 24
-  const minute = minutes
-  if (hour === 0 && minute === 0) return 'minuit'
-  if (hour === 12 && minute === 0) return 'midi'
+  if (hour === 0 && minutes === 0) return 'minuit'
+  if (hour === 12 && minutes === 0) return 'midi'
   const hourWord = hour === 0 ? 'zéro' : frenchNumber(hour, true)
   const hourUnit = hour === 1 ? 'heure' : 'heures'
-  if (minute === 0) return `${hourWord} ${hourUnit}`
-  return `${hourWord} ${hourUnit} ${frenchNumber(minute, true)}`
+  if (minutes === 0) return `${hourWord} ${hourUnit}`
+  return `${hourWord} ${hourUnit} ${frenchNumber(minutes, true)}`
 }
 
 export function normalizeSpokenTimes(text: string): string {
@@ -156,52 +115,15 @@ export function normalizeSpokenTimes(text: string): string {
   )
 }
 
-const CUTOFF_PHRASE = /^(merci|merci beaucoup|de rien|thank you|thanks)$/
-
-export function isCutoffPhrase(text: string): boolean {
-  const phrase = normalizeForMatch(text).replace(/[.!?]+$/g, '').trim()
-  return CUTOFF_PHRASE.test(phrase)
-}
-
-export function speechForMicClose(_text: string): string {
-  return ''
-}
-
-function isBullet(line: string): boolean {
-  return BULLET.test(line)
-}
-
-function selectSpokenLines(lines: string[], tailLines: number): string[] {
-  if (lines.length <= tailLines) return lines
-  const tail = lines.slice(-tailLines)
-  const cut = lines.length - tail.length
-  if (cut > 0 && isBullet(tail[0] ?? '') && !isBullet(lines[cut - 1] ?? '')) {
-    return [lines[cut - 1], ...tail]
-  }
-  return tail
-}
-
-export function speechForReply(content: string, tailLines = 4): string {
-  const cleaned = stripSpokenSummary(stripCodeBlocks(stripThought(content)))
-  const lines = cleaned
+export function speechForReply(content: string): string {
+  const cleaned = stripSpokenSummary(stripThought(content))
+  return cleaned
     .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0 && !line.startsWith('```') && !/^<(think|thought|reasoning)\b/i.test(line))
-    .filter((line) => !/^(builder|plan|build)\b/i.test(line))
+    .filter((line) => !/^(builder|plan|build)\b/i.test(line.trim()))
     .filter((line) => !/builder\s*[·.•-]?\s*rappel/i.test(line))
     .filter((line) => !/system\s*prompt/i.test(line))
-    .filter((line) => !/terminé,\s*je te lis la réponse/i.test(line))
-  const count = Number.isFinite(tailLines) ? Math.max(1, Math.trunc(tailLines)) : 4
-  const tail = selectSpokenLines(lines, count).map((line) => line.replace(BULLET, ''))
-  return normalizeSpokenTimes(
-    tail
-      .join(' ')
-      .replace(/[#>*_`|]/g, '')
-      .replace(/system\s*prompt\s*[·.•-]?\s*injecté\.?/gi, '')
-      .replace(/terminé,\s*je te lis la réponse\.?/gi, '')
-      .replace(/\s+/g, ' ')
-      .trim(),
-  )
+    .join('\n')
+    .trim()
 }
 
 export function summarizeForSpeech(content: string, maxLength = 320): string {
@@ -216,8 +138,4 @@ export function summarizeForSpeech(content: string, maxLength = 320): string {
   const flat = first.replace(/[#>*_`|-]/g, ' ').replace(/\s+/g, ' ').trim()
   if (!flat) return ''
   return flat.length > maxLength ? `${flat.slice(0, maxLength).trim()}…` : flat
-}
-
-export function isCompletionMessage(content: string): boolean {
-  return extractSpokenSummary(content) !== null
 }

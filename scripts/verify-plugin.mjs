@@ -30,9 +30,8 @@ const registry = {
       language: 'fr',
       voice: 'ff_siwis',
       speed: 1,
-      readMode: 'summary',
+      readCode: false,
       readReplies: true,
-      progressNotes: true,
     }),
     notify: (request) => registrations.notifications.push(request),
     publish() {},
@@ -75,7 +74,6 @@ assert.ok(registrations.settings[0].fields.length >= 10, 'settings schema expose
 for (const method of [
   'voice.settings',
   'voice.status',
-  'voice.progress',
   'voice.preview',
   'voice.frame',
   'voice.state',
@@ -83,14 +81,23 @@ for (const method of [
   'voice.service',
   'voice.recordSpoken',
   'voice.lastSpoken',
+  'voice.submit',
+  'voice.replies',
+  'voice.prepareSpeech',
+  'voice.stop',
+  'voice.resumeReplies',
+  'voice.stageReply',
+  'voice.settingsChanged',
 ]) {
   assert.ok(registrations.rpc.has(method), `rpc ${method} registered`)
 }
 
 assert.equal(registrations.uiComponents.length, 1, 'voice bar component registered')
-assert.equal(registrations.assets.length, 6, 'static assets registered')
+assert.equal(registrations.assets.length, 8, 'static assets registered')
 assert.ok(registrations.assets.includes('assets/voice.html'), 'voice.html asset registered')
 assert.ok(registrations.assets.includes('assets/control.html'), 'control.html asset registered')
+assert.ok(registrations.assets.includes('assets/runtime.js'), 'browser runtime asset registered')
+assert.ok(registrations.assets.includes('assets/voice-worklet.js'), 'audio worklet asset registered')
 const component = registrations.uiComponents[0]
 assert.equal(component.zone, 'composer.toolbar')
 assert.equal(component.contentSource.method, 'voice.frame')
@@ -98,22 +105,14 @@ assert.equal(component.contentSource.method, 'voice.frame')
 assert.equal(registrations.panels.length, 1, 'control panel registered')
 assert.equal(registrations.panels[0].id, 'voice-control')
 assert.equal(registrations.panels[0].kind, 'iframe')
-assert.ok(registrations.panels[0].url.endsWith('/assets/control.html'), 'panel points to control.html')
+assert.equal(registrations.panels[0].url, 'control.html', 'panel uses host-relative asset name')
 
 assert.equal(registrations.settingsTabs.length, 1, 'settings tab registered')
 assert.equal(registrations.settingsTabs[0].id, 'voice')
 
-assert.ok(registrations.hooks.has('tool.completed'), 'progress hook registered')
-assert.ok(registrations.hooks.has('turn.completed'), 'turn hook registered')
+assert.ok(registrations.hooks.has('message.created'), 'message hook registered')
 
-assert.equal(registrations.transforms.length, 1, 'message transform registered')
-const transformResult = registrations.transforms[0].transform([], {
-  sessionId: 's1',
-  workdir: '/tmp',
-  model: 'test',
-  systemPrompt: 'SYSTEME',
-})
-assert.ok(transformResult.systemPrompt.includes('<!-- say:'), 'transform injects the spoken summary instruction')
+assert.equal(registrations.transforms.length, 0, 'no prompt transform registered')
 
 const frame = registrations.rpc.get('voice.frame')({ sessionId: 'session-42' }, {})
 assert.equal(frame.content.type, 'iframe')
@@ -121,19 +120,6 @@ assert.ok(frame.content.url.includes('session=session-42'), 'frame url carries t
 
 const settings = registrations.rpc.get('voice.settings')({}, {})
 assert.equal(settings.serviceUrl, 'http://127.0.0.1:8791')
-
-const progress = registrations.rpc.get('voice.progress')({ since: 0 }, {})
-assert.ok(Array.isArray(progress.lines), 'progress rpc returns a list')
-
-registrations.hooks.get('tool.completed')({
-  event: 'tool.completed',
-  sessionId: 's1',
-  timestamp: new Date().toISOString(),
-  data: { toolName: 'edit_file', args: { path: 'src/index.ts' } },
-})
-const afterHook = registrations.rpc.get('voice.progress')({ since: 0 }, {})
-assert.equal(afterHook.lines.length, 1)
-assert.equal(afterHook.lines[0], 'je modifie index.ts.')
 
 const initialState = await registrations.rpc.get('voice.state')({}, {})
 assert.equal(initialState.sttEnabled, true, 'dictation enabled by default')
@@ -144,17 +130,11 @@ const afterToggle = await registrations.rpc.get('voice.setToggle')({ target: 'tt
 assert.equal(afterToggle.ttsEnabled, false, 'tts toggle persisted')
 assert.equal(storageData.get('toggles.ttsEnabled'), false, 'tts toggle stored')
 
-const transformDisabled = registrations.transforms[0].transform([], {
-  sessionId: 's1',
-  workdir: '/tmp',
-  model: 'test',
-  systemPrompt: 'SYSTEME',
-})
-assert.equal(transformDisabled.systemPrompt, undefined, 'no spoken instruction when speech is disabled')
-
 const frameDisabled = registrations.rpc.get('voice.frame')({ sessionId: 'session-42' }, {})
 assert.ok(frameDisabled.content.url.includes('tts=0'), 'frame reflects disabled speech')
 assert.ok(frameDisabled.content.url.includes('stt=1'), 'frame keeps dictation enabled')
+const stopped = await registrations.rpc.get('voice.stop')({ sessionId: 'session-42' }, {})
+assert.equal(stopped.taskCancelled, false, 'voice stop never cancels the OpenFox task')
 
 const localService = await registrations.rpc.get('voice.service')({ action: 'status' }, {})
 assert.equal(typeof localService.ok, 'boolean', 'service action returns a status')
@@ -163,5 +143,53 @@ const record = await registrations.rpc.get('voice.recordSpoken')({ text: 'Bonjou
 assert.equal(record.ok, true)
 const last = await registrations.rpc.get('voice.lastSpoken')({}, {})
 assert.equal(last.text, 'Bonjour à l’oral.', 'spoken text is kept for preview')
+
+const originalFetch = globalThis.fetch
+const renderRequests = []
+globalThis.fetch = async (url, options = {}) => {
+  const target = String(url)
+  if (target.includes('/render')) {
+    renderRequests.push({ url: target, body: options.body })
+    return { ok: true, json: async () => ({ spoken: 'Réponse intégrale.' }) }
+  }
+  if (target.includes('/api/sessions/')) {
+    throw new Error('server-side session API calls are forbidden; browser must authenticate')
+  }
+  return originalFetch(url, options)
+}
+
+try {
+  const submit = registrations.rpc.get('voice.submit')
+  const first = await submit({ text: 'Bonjour', utteranceId: 'u1', sessionId: 'session-42' }, {})
+  const second = await submit({ text: 'Bonjour', utteranceId: 'u1', sessionId: 'session-42' }, {})
+  assert.equal(first, second, 'duplicate submission shares one promise')
+  assert.equal(first.delivery, 'browser', 'submission is delivered by authenticated browser')
+
+  const replySession = 'reply-session'
+  const userStage = await registrations.rpc.get('voice.stageReply')({
+    sessionId: replySession, messageId: 'user-1', role: 'user', text: 'Ne pas lire.',
+  }, {})
+  assert.equal(userStage.ok, false, 'user messages are not read')
+
+  const stageResults = []
+  for (const messageId of ['assistant-1', 'assistant-2', 'assistant-1']) {
+    const staged = await registrations.rpc.get('voice.stageReply')({
+      sessionId: replySession, messageId, role: 'assistant', text: `Réponse ${messageId}.`,
+    }, {})
+    stageResults.push(staged.ok)
+  }
+  assert.deepEqual(stageResults, [true, true, false], 'assistant reply is staged once')
+  const drained = registrations.rpc.get('voice.replies')({ sessionId: replySession, since: 0 }, {})
+  assert.deepEqual(drained.items.map((item) => item.messageId), ['assistant-1', 'assistant-2'], 'burst replies are queued once')
+
+  const markdown = '# Titre\n\n```ts\nconst secret = 1\n```'
+  const prepared = await registrations.rpc.get('voice.prepareSpeech')({ text: markdown, readCode: true }, {})
+  assert.equal(prepared.text, 'Réponse intégrale.', 'speech uses full render')
+  const rendered = JSON.parse(renderRequests[0].body)
+  assert.equal(rendered.text, markdown, 'Markdown and code survive prepareSpeech')
+  assert.equal(rendered.options.read_code, true, 'readCode reaches renderer')
+} finally {
+  globalThis.fetch = originalFetch
+}
 
 console.log('plugin verification OK')

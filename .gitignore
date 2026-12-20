@@ -6,3 +6,10 @@ __pycache__/
 .venv/
 *.log
 service/openfox_voice_service.egg-info/
+service/models/
+echantillons-voix/
+config/voice.json
+dist/
+assets/runtime.js
+assets/voice-worklet.js
+docs/*.png

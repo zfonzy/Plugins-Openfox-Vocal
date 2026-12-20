@@ -386,6 +386,7 @@ class VoiceEngines:
 
     def transcribe(self, data: bytes, language: str | None = None, vad: bool = True) -> dict[str, Any]:
         del vad
+        requested_language = (language or "").strip() or None
         self.load_stt()
         started = time.perf_counter()
         audio = self._decode(data)
@@ -393,11 +394,13 @@ class VoiceEngines:
             raise RuntimeError("empty audio")
         duration = float(audio.size) / float(STT_RATE)
         raw_peak = float(np.max(np.abs(audio))) if audio.size else 0.0
-        if not speech_present(audio, raw_peak, duration):
+        residual_floor = max(MIN_SPEECH_RMS, 0.006)
+        residual_rms = float(np.sqrt(np.mean(np.square(audio)))) if audio.size else 0.0
+        if residual_rms < residual_floor or not speech_present(audio, raw_peak, duration):
             latency = time.perf_counter() - started
             return {
                 "text": "",
-                "language": language or self.config.default_language,
+                "language": requested_language or "auto",
                 "language_probability": 0.0,
                 "duration": round(duration, 2),
                 "latency_ms": int(latency * 1000),
@@ -414,7 +417,7 @@ class VoiceEngines:
         latency = time.perf_counter() - started
         return {
             "text": text,
-            "language": language or self.config.default_language,
+            "language": requested_language or "auto",
             "language_probability": 1.0 if text else 0.0,
             "duration": round(duration, 2),
             "latency_ms": int(latency * 1000),

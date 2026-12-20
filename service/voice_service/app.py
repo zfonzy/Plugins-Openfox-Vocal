@@ -5,7 +5,6 @@ import os
 import threading
 import time
 
-import numpy as np
 from typing import Any
 from urllib.parse import quote
 
@@ -14,7 +13,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from .barge import classify_barge_in, mic_hears_user, residual_hears_user
 from .engines import FRENCH_VOICES, SAMPLE_RATE, EngineConfig, VoiceEngines, encode_wav, resolve_voice
 from .textprep import SpeechOptions, markdown_to_speech, plain_to_speech
 
@@ -55,20 +53,6 @@ class SpeechOptionsModel(BaseModel):
         )
 
 
-class BargeRequest(BaseModel):
-    text: str = ""
-
-
-class BargeListenRequest(BaseModel):
-    mic_rms: float = Field(default=0, ge=0)
-    tts_rms: float = Field(default=0, ge=0)
-    noise_floor: float = Field(default=0.012, ge=0)
-    echo_gain: float = Field(default=0.35, ge=0)
-    mic: list[float] | None = None
-    tts: list[float] | None = None
-    sample_rate: int = Field(default=16000, ge=8000, le=96000)
-
-
 class TTSRequest(BaseModel):
     text: str = Field(min_length=1)
     voice: str | None = None
@@ -90,6 +74,16 @@ def _start_warmup() -> None:
         logger.info("Warmup finished: %s", engines.describe())
 
     threading.Thread(target=run, name="voice-warmup", daemon=True).start()
+
+
+MAX_STT_BYTES = 16 * 1024 * 1024
+
+
+def _spoken_text(request: TTSRequest) -> str:
+    options = request.options.to_options()
+    if request.format == "markdown":
+        return markdown_to_speech(request.text, options)
+    return plain_to_speech(request.text, options)
 
 
 def _force_exit_if_stuck() -> None:
@@ -124,32 +118,15 @@ def voices() -> dict[str, Any]:
     return {"voices": FRENCH_VOICES, "default": resolve_voice(engines.config.tts_voice), "sample_rate": SAMPLE_RATE}
 
 
-@app.post("/barge")
-def barge_decision(request: BargeRequest) -> dict[str, str]:
-    return {"action": classify_barge_in(request.text), "text": request.text}
-
-
-@app.post("/barge/listen")
-def barge_listen(request: BargeListenRequest) -> dict[str, bool]:
-    if request.mic:
-        heard = residual_hears_user(
-            np.asarray(request.mic, dtype=np.float64),
-            np.asarray(request.tts or [], dtype=np.float64),
-            request.sample_rate,
-            request.noise_floor,
-        )
-    else:
-        heard = mic_hears_user(request.mic_rms, request.tts_rms, request.noise_floor, request.echo_gain)
-    return {"user": heard}
-
-
 @app.post("/stt")
 async def speech_to_text(
     audio: UploadFile = File(...),
-    language: str = Query(default="fr"),
+    language: str = Query(default="fr", max_length=16, pattern=r"^[A-Za-z-]*$"),
     vad: bool = Query(default=True),
 ) -> dict[str, Any]:
-    data = await audio.read()
+    data = await audio.read(MAX_STT_BYTES + 1)
+    if len(data) > MAX_STT_BYTES:
+        raise HTTPException(status_code=413, detail="audio payload too large")
     if not data:
         raise HTTPException(status_code=400, detail="empty audio payload")
     try:
@@ -162,11 +139,7 @@ async def speech_to_text(
 
 @app.post("/tts")
 def text_to_speech(request: TTSRequest) -> Response:
-    options = request.options.to_options()
-    if request.format == "markdown":
-        spoken = markdown_to_speech(request.text, options)
-    else:
-        spoken = plain_to_speech(request.text, options)
+    spoken = _spoken_text(request)
     if not spoken:
         raise HTTPException(status_code=400, detail="nothing to speak after rendering")
     logger.info("tts: %d chars | %s", len(spoken), spoken[:100].replace("\n", " "))
@@ -191,11 +164,6 @@ def text_to_speech(request: TTSRequest) -> Response:
 
 @app.post("/render")
 def render(request: TTSRequest) -> dict[str, Any]:
-    options = request.options.to_options()
-    spoken = (
-        markdown_to_speech(request.text, options)
-        if request.format == "markdown"
-        else plain_to_speech(request.text, options)
-    )
+    spoken = _spoken_text(request)
     logger.info("render: %d chars | %s", len(spoken), spoken[:120].replace("\n", " "))
     return {"spoken": spoken, "chars": len(spoken)}

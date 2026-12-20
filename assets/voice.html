@@ -19,6 +19,7 @@
 
       <div class="readout">
         <div class="status" id="status">Prêt</div>
+        <div class="transcript" id="transcript" hidden></div>
         <div id="waveform" class="waveform" aria-hidden="true">
           <div id="wave-mic" class="wave-half"></div>
           <div id="wave-tts" class="wave-half"></div>
@@ -31,7 +32,6 @@
       </div>
 
       <div class="actions">
-        <button id="fox" class="icon chip word" data-off="1" aria-pressed="false" title="Filtre fox désactivé — toute phrase est envoyée" aria-label="Filtre du mot fox">Fox</button>
         <button id="speaker" class="icon chip" data-off="0" title="Synthèse vocale : activer / désactiver" aria-label="Synthèse vocale">
           <svg class="on" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M4 9v6h3l5 4V5L7 9H4z"></path>
@@ -62,6 +62,7 @@
         </button>
       </div>
     </div>
+    <script src="runtime.js"></script>
     <script src="voice.js"></script>
   </body>
 </html>

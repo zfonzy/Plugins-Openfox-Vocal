@@ -74,19 +74,6 @@ def test_stt_returns_text_and_latency(client):
     assert payload["latency_ms"] == 420
 
 
-def test_barge_listen_separates_echo_from_user(client):
-    echo = client.post("/barge/listen", json={"mic_rms": 0.03, "tts_rms": 0.08, "noise_floor": 0.012, "echo_gain": 0.4})
-    user = client.post("/barge/listen", json={"mic_rms": 0.09, "tts_rms": 0.08, "noise_floor": 0.012, "echo_gain": 0.4})
-    assert echo.status_code == 200 and echo.json()["user"] is False
-    assert user.status_code == 200 and user.json()["user"] is True
-
-
-def test_barge_classifies_stop_resume_and_reply(client):
-    assert client.post("/barge", json={"text": "arrête"}).json()["action"] == "stop"
-    assert client.post("/barge", json={"text": "oui"}).json()["action"] == "resume"
-    assert client.post("/barge", json={"text": "quelle heure est-il"}).json()["action"] == "reply"
-
-
 def test_stt_rejects_empty_payload(client):
     response = client.post("/stt", files={"audio": ("sample.wav", b"", "audio/wav")})
     assert response.status_code == 400

@@ -1,65 +1,71 @@
 # OpenFox Voice
 
-Dictée vocale et lecture à voix haute **100 % locales** pour [OpenFox](https://github.com/co-l/openfox),
-sur GPU (faster-whisper `large-v3-turbo` + Kokoro-82M).
+Dictée vocale et lecture à voix haute **100 % locales** pour [OpenFox](https://github.com/co-l/openfox).
 
-Le principe reprend celui de Cursor : deux usages distincts, un bouton dans la zone de saisie.
+La reconnaissance utilise **NVIDIA Parakeet TDT 0.6B v3** et la synthèse propose **Piper Siwis**,
+**Pocket TTS Estelle** ou **Canora Louis**. Le service écoute uniquement sur `127.0.0.1:8791`.
 
-| Usage | Ce que ça fait |
-| --- | --- |
-| **Dictée** | bouton micro (ou `Ctrl+Shift+Espace`) : la parole devient du texte, inséré dans le champ de saisie ou envoyé directement |
-| **Lecture** | la réponse complète est **écrite dans le chat** (Markdown intact) **et lue à voix haute en entier** par la voix française ; un mode « résumé parlé » reste disponible |
-| **Veille vocale** (priorité) | le micro reste ouvert : dès que vous parlez, la phrase est capturée, transcrite, envoyée, la réponse est lue, puis la veille reprend — sans clic |
-| **Pilotage** | trois interrupteurs persistants (dictée / veille / synthèse), mutuellement exclusifs à l'usage, panneau de contrôle avec état du moteur, démarrage/arrêt du service et tests |
+## Conversation
+
+- **Micro prioritaire** : pendant la lecture, une parole confirmée interrompt immédiatement la synthèse.
+- **Stop vocal** : « stop », « arrête » ou « tais-toi » coupe uniquement la voix. La tâche OpenFox continue.
+- **Nouvelle question** : l'ancienne lecture et ses buffers sont annulés, puis la question est envoyée une seule fois.
+- **Réponse intégrale** : chaque message assistant terminé est préparé avec `/render` et lu une seule fois.
+- **Lecture continue** : jusqu'à trois phrases sont synthétisées à l'avance pour éviter les trous entre phrases.
+- **Pilotage** : micro, voix, arrêt/relaunch du plugin, choix du microphone et de la voix dans le panneau de contrôle.
 
 ## Architecture
 
 ```
-Navigateur (UI OpenFox, 127.0.0.1:10369)
-  └── iframe « voice bar » (assets/voice.html)
-        ├── micro → WAV 16 kHz → POST /stt
-        ├── réponse assistant → POST /tts → lecture audio
-        └── RPC plugin (statut, réglages, progression)
+Navigateur OpenFox (127.0.0.1:10369)
+  └── iframe assets/voice.html
+        ├── AudioWorklet : capture, mesure RMS et annulation d'écho TTS
+        ├── détecteur de parole avec pré-roll et fin sur silence
+        ├── file SpeechQueue : préparation anticipée et annulation par génération
+        └── RPC plugin : envoi unique, réponses uniques, réglages et état
 
 Service Python local (127.0.0.1:8791, systemd --user)
-  ├── faster-whisper large-v3-turbo, fp16 CUDA + VAD Silero
-  └── Kokoro-82M (voix fr `ff_siwis`), 24 kHz
+  ├── Parakeet TDT 0.6B v3 pour /stt
+  ├── Piper / Pocket TTS / Canora pour /tts
+  └── rendu Markdown → parole pour /render
 ```
 
-Le plugin (`src/`) ne fait que de l'orchestration : réglages, statut du moteur, annonces de
-progression (hooks OpenFox) et injection de l'instruction « résumé parlé » dans le prompt système.
+L'annulation d'écho s'exécute dans le thread audio du `AudioWorklet`, pas dans le thread principal.
+L'annulation d'écho native du navigateur reste activée. Sur haut-parleurs, la qualité dépend du
+micro, du navigateur et de l'acoustique de la pièce ; un casque reste le mode le plus fiable.
+
+Le diagnostic mesuré de l’ancien chemin — calcul synchrone `cancelTtsEcho`/`refineEcho`,
+TTS séquentiel, reprises par offset et sources multiples de lecture — est consigné dans
+[`docs/diagnostic-ancien-chemin.md`](docs/diagnostic-ancien-chemin.md). Les réductions de CPU,
+d’allocations et de polls sont documentées dans
+[`docs/optimisation-charge.md`](docs/optimisation-charge.md) et mesurables avec
+`npm run benchmark:audio`.
 
 ## Prérequis
 
-- GPU NVIDIA compatible CUDA 12/13 (testé sur RTX 4060 Ti 16 Go), pilote ≥ 525
-- `uv` (https://docs.astral.sh/uv/), Python 3.12 récupéré automatiquement
-- `espeak-ng` (G2P français de Kokoro) : `sudo apt-get install -y espeak-ng`
-- `ffmpeg` (facultatif, pour transcrire des formats non WAV)
+- GPU NVIDIA compatible CUDA pour Parakeet (testé sur RTX 4060 Ti 16 Go)
+- `uv` (https://docs.astral.sh/uv/) et Python compatible avec `service/pyproject.toml`
+- `ffmpeg` facultatif pour les formats audio non WAV
+- Navigateur avec `AudioWorklet` et accès au microphone
 
 ## Installation
 
-### 1. Service vocal (une fois)
+### 1. Service vocal
 
 ```bash
-git clone https://github.com/zfonzy/Plugins-Openfox-Vocal.git
-cd Plugins-Openfox-Vocal/service
+cd service
 ./install.sh
-```
-
-Le script crée le venv Python 3.12, installe les dépendances CUDA, écrit l'unité
-`systemd --user` `openfox-voice.service`, la démarre et vérifie `/health`.
-
-```bash
 systemctl --user status openfox-voice
 curl -s http://127.0.0.1:8791/health | jq
 ```
 
-Premier démarrage : ~30 s (téléchargement et chargement des modèles), puis ~3 Go de VRAM.
+Le premier démarrage télécharge et charge les modèles. Les voix et périphériques réellement
+utilisés sont indiqués par `/health` et `/voices`.
 
 ### 2. Plugin OpenFox
 
-Depuis l'interface OpenFox : **Plugins → Installer depuis GitHub** avec
-`https://github.com/zfonzy/Plugins-Openfox-Vocal`, ou en ligne de commande :
+Depuis **Plugins → Installer depuis GitHub** avec
+`https://github.com/zfonzy/Plugins-Openfox-Vocal`, ou :
 
 ```bash
 curl -X POST http://127.0.0.1:10369/api/plugins/install \
@@ -67,139 +73,107 @@ curl -X POST http://127.0.0.1:10369/api/plugins/install \
   -d '{"githubUrl":"https://github.com/zfonzy/Plugins-Openfox-Vocal"}'
 ```
 
-La barre vocale apparaît au-dessus du champ de saisie, dans une session ouverte.
+Après une mise à jour des sources, recharge le plugin OpenFox pour enregistrer les nouveaux assets
+`runtime.js` et `voice-worklet.js` et charger le nouveau point d'entrée.
 
 ## Utilisation
 
-- **Dicter** : clic sur le micro ou `Ctrl+Shift+Espace`. La VAD coupe automatiquement après
-  ~0,9 s de silence (réglable), ou un second appui arrête la capture. Pendant la prise de
-  parole, la barre affiche une **forme d'onde en direct**, un **chronomètre** et le voyant
-  rouge d'enregistrement (`docs/enregistrement-vocal.png`).
-- **Micro** : bouton micro → écoute continue (mode conversation unique). La barre
-  affiche « Veille · parlez quand vous voulez » ; dès qu'une parole est détectée (seuil calibré
-  sur le bruit de fond, pré-roll de 340 ms pour ne pas couper la première syllabe), elle passe à
-  « Je vous écoute… », puis envoie la transcription et lit la réponse. **La capture et la lecture ne
-  se superposent jamais** : le processeur audio est déconnecté de la source pendant la synthèse
-  (micro réellement muet, pas seulement ignoré), puis reconnecté à la fin de la lecture. Le bouton
-  micro suspend/reprend la veille, la pastille `Veille` l'active ou la coupe.
-- **Piloter** : le bouton micro coupe/active l'écoute, le bouton haut-parleur coupe/active la voix
-  (état partagé, conservé entre sessions et redémarrages). Le panneau
-  **Pilotage vocal** (icône curseurs dans l'en-tête de session) reprend les interrupteurs,
-  l'état du moteur (GPU, modèle, voix), les boutons **Démarrer / Redémarrer / Arrêter** du
-  service `systemd`, les réglages rapides et deux tests (voix, dictée).
-- **Relire** : bouton haut-parleur → lit la dernière réponse de la session.
-- **Aperçu** : le texte exact qui sera lu est mémorisé et affiché dans **Pilotage vocal →
-  Dernière lecture** (avec bouton « Relire ce texte »), et le texte complet est aussi disponible
-  en infobulle sur le statut de la barre.
-- **Arrêter** : bouton carré → coupe la dictée et la lecture en cours.
-- **Progression** : pendant un tour avec outils, de courtes phrases sont annoncées
-  (« je modifie index.ts »), et à la fin du tour la voix indique **ce qui a été fait**
-  (« Terminé : j'ai modifié index.ts, lancé une commande ») avant de lire la réponse entière.
+- **Parler** : la phrase est capturée avec un pré-roll de 300 ms, transcrite puis envoyée.
+- **Interrompre** : parle pendant la réponse ; la voix s'arrête dès la confirmation de ta parole.
+- **Stop** : dis « stop » pour couper seulement la lecture et réécouter immédiatement.
+- **Micro** : active ou coupe la reconnaissance et le raccourci `Ctrl+Shift+Espace`.
+- **Voix** : active ou coupe la synthèse sans annuler la tâche OpenFox.
+- **Arrêt/Relancer** : arrête ou redémarre le plugin et le service local.
+- **Dernière lecture** : le panneau affiche le texte préparé et permet de le relire.
 
-### Réglages (Plugins → OpenFox Voice)
+## Réglages
 
 | Réglage | Défaut | Rôle |
 | --- | --- | --- |
 | `serviceUrl` | `http://127.0.0.1:8791` | adresse du service Python |
+| `assetBase` | `/api/plugins/openfox-voice` | base des assets du plugin |
 | `language` | `fr` | langue de dictée (`fr`, `en`, `auto`) |
-| `voice` | `ff_siwis` | voix Kokoro |
+| `voice` | `piper-siwis` | voix de synthèse |
 | `speed` | `1` | vitesse de lecture |
-| `autoSend` | `true` | validation automatique : la dictée est envoyée dès la fin de la parole (`false` = insérée dans le champ pour relecture) |
-| `readReplies` | `true` | lire les réponses |
-| `readMode` | `full` | `full` = la réponse écrite est lue **en entier** (code annoncé) ; `summary` = réponse courte. Basculable d'un clic avec la pastille `Complet` / `Court` de la barre |
-| `readCode` | `false` | lire les blocs de code (mode intégral) |
-| `progressNotes` | `true` | annonces de progression |
-| `hotkey` | `ctrl+shift+space` | raccourci de dictée |
-| `silenceMs` | `900` | silence avant arrêt automatique |
-| `maxSeconds` | `60` | durée maximale d'un enregistrement |
+| `readReplies` | `true` | lire les réponses assistant terminées |
+| `readCode` | `false` | lire le contenu des blocs de code au lieu de les annoncer |
+| `hotkey` | `ctrl+shift+space` | raccourci du micro |
+| `inputDevice` | vide | microphone par défaut ou identifiant choisi |
+| `sensitivity` | `1` | seuil de détection vocale |
+| `silenceMs` | `700` | silence avant fin de l'utterance |
+| `maxSeconds` | `30` | durée maximale d'une utterance |
 
-Les interrupteurs **Dictée** / **Lecture** ne sont pas des réglages du schéma : ils sont stockés
-côté plugin (`voice.setToggle`) et exposés par `voice.state`, afin d'être partagés par tous les
-onglets et persistants. La synthèse coupée supprime aussi les annonces de progression et
-l'instruction de résumé parlé ; la dictée coupée désactive le micro et le raccourci.
+Les interrupteurs micro/voix/plugin sont persistants via `voice.setToggle` et exposés par `voice.state`.
 
 ## API du service
 
 | Route | Description |
 | --- | --- |
-| `GET /health` | état : `cuda`, GPU, modèle STT, voix TTS, `ready` |
-| `GET /voices` | voix disponibles |
-| `POST /stt` | multipart `audio` + `?language=fr` → `{text, latency_ms, rtf}` |
-| `POST /tts` | `{text, voice, speed, format: "markdown"\|"plain", options}` → WAV 24 kHz |
-| `POST /render` | aperçu du texte parlé (sans synthèse) |
+| `GET /health` | état CUDA, GPU, modèles STT/TTS et `ready` |
+| `GET /voices` | voix disponibles et voix par défaut |
+| `POST /stt` | audio multipart + `?language=fr`, `en` ou vide (`auto`) → texte et latences |
+| `POST /tts` | `{text, voice, speed, format, options}` → WAV 24 kHz |
+| `POST /render` | texte Markdown converti en texte parlé, sans synthèse |
 
-RPC du plugin : `voice.state`, `voice.setToggle`, `voice.service`, `voice.status`,
-`voice.settings`, `voice.progress`, `voice.preview`, `voice.frame`.
+RPC principaux : `voice.state`, `voice.setToggle`, `voice.settingsChanged`, `voice.submit`, `voice.replies`,
+`voice.stageReply`, `voice.prepareSpeech`, `voice.stop`, `voice.resumeReplies`, `voice.recordSpoken`,
+`voice.lastSpoken`, `voice.service`, `voice.status`, `voice.frame`.
 
-Le rendu Markdown → parole conserve tout le contenu : titres, listes (connecteurs
-« premièrement… »), citations, tableaux (annonce des colonnes), liens (annoncés sans URL),
-code (annoncé, lu ou non), emoji filtrés. Kokoro n'acceptant pas de SSML, la prosodie est
-pilotée par la ponctuation, les pauses et la vitesse.
+`voice.submit` exige un `utteranceId` unique et valide la déduplication côté plugin ; l’envoi HTTP est
+effectué par le navigateur avec son jeton de session. `voice.stageReply` n’accepte que les messages
+assistant terminés récupérés par le navigateur. `voice.stop` n’appelle jamais `/api/sessions/:id/stop` :
+il supprime seulement les réponses vocales en attente. `voice.resumeReplies` réautorise les réponses
+après une nouvelle question.
 
 ## Vie privée
 
-Aucune requête sortante : audio, texte et modèles restent en local (`127.0.0.1`).
-Le service n'écoute que sur l'interface locale.
-
-## Performances mesurées (RTX 4060 Ti 16 Go)
-
-| Étape | Mesure |
-| --- | --- |
-| Synthèse (5 s d'audio) | 0,07 s — RTF ≈ 0,015 |
-| Transcription (4,3 s d'audio) | 250–430 ms — RTF ≈ 0,07 |
-| VRAM du service | ≈ 2,3 Go |
-| Chargement des modèles | ~1 s après le premier téléchargement |
+Audio, texte et modèles restent locaux. Le service n'écoute que sur `127.0.0.1`.
 
 ## Tests
 
 ```bash
-# service
-cd service && .venv/bin/python -m pytest -q
+npm run typecheck
+npm test
+npm run build
+node scripts/verify-plugin.mjs
+npm run test:browser
 
-# plugin
-npm run typecheck && npm test && npm run build && node scripts/verify-plugin.mjs
-
-# chaîne complète sur GPU (synthèse → transcription)
-cd service && PYTHONPATH=. .venv/bin/python scripts/smoke_test.py
+cd service
+.venv/bin/python -m pytest -q
 ```
+
+`test:browser` exécute les assets réellement servis : submit sans blocage, panneau en origine opaque,
+rafale de réponses et synchronisation des réglages. Définir `PLAYWRIGHT_CHROMIUM_EXECUTABLE` si
+Chromium n’est pas disponible dans le cache standard.
+
+Les tests couvrent le détecteur de parole, l'annulation d'écho à plusieurs fréquences, le préchargement,
+les événements obsolètes, les rafales de réponses, la déduplication des envois, le Markdown transmis à
+`/render`, le panneau en sandbox opaque et la synchronisation des réglages. Une validation acoustique
+réelle avec ton micro et tes haut-parleurs reste nécessaire.
 
 ## Dépannage
 
 | Symptôme | Cause probable |
 | --- | --- |
-| Barre vocale absente | aucune session ouverte, ou plugin non chargé (`/api/plugins/diagnostics`) |
-| « Service vocal hors ligne » | `systemctl --user start openfox-voice`, vérifier `curl 127.0.0.1:8791/health` |
-| Micro refusé | autorisation micro du navigateur pour `127.0.0.1:10369` |
-| Erreur cuDNN/cuBLAS au démarrage | `VIRTUAL_ENV=service/.venv uv pip install -r` relancé, ou `LD_LIBRARY_PATH` vers les wheels `nvidia-*` |
-| Voix française absente | `espeak-ng` manquant |
-| UI servie sous un sous-chemin | ajuster `assetBase` dans les réglages du plugin |
-| Boutons Démarrer/Arrêter sans effet | le service doit être local (`127.0.0.1`) et l'unité `openfox-voice.service` installée |
-
-## Déploiement sur cette machine
-
-Le plugin chargé par OpenFox est `~/.config/openfox/plugins/openfox-voice`. Ce dépôt, au commit `9c4d41c`, est identique à ce dossier (hors `node_modules`). Le service systemd `openfox-voice.service` est actif : faster-whisper `large-v3-turbo` et Kokoro `ff_siwis` sur la RTX 4060 Ti, `http://127.0.0.1:8791`. Son code tourne depuis `/home/user-nitro/Projet_FreeCad_FLSUN_/service` ; les sources sont les mêmes que `service/` ici. Le dossier de modèles et le `.venv` (plusieurs Go) ne sont pas dans ce projet.
-
-`config/voice.example.json` reprend les réglages par défaut du plugin. `config/voice.json` reprend ces réglages plus l’état lu sur `/health` au moment de la copie.
+| Barre absente | session non ouverte ou plugin à recharger après mise à jour |
+| `runtime.js` ou `voice-worklet.js` en 404 | ancien plugin encore chargé en mémoire ; le recharger |
+| Service hors ligne | `systemctl --user start openfox-voice`, puis vérifier `/health` |
+| Micro refusé | autorisation du navigateur pour OpenFox |
+| `AudioWorklet` indisponible | navigateur non compatible ou contexte non sécurisé |
+| Écho encore capté | essayer un casque, un autre micro ou réduire le volume des haut-parleurs |
+| Actions service sans effet | service non local ou unité `openfox-voice.service` absente |
 
 ## Structure
 
 ```
-├── src/                    # plugin TypeScript (registre OpenFox)
-├── assets/                 # iframe de la barre vocale (HTML/CSS/JS autonome)
-├── config/                 # réglages d’exemple et état déployé
-├── tests/                  # vitest
+├── src/                    # plugin TypeScript et logique métier
+│   └── browser/            # détecteur, file de lecture, écho et AudioWorklet
+├── assets/                 # barre vocale et assets navigateur compilés
+├── config/                 # configuration d'exemple
+├── tests/                  # tests Vitest
 ├── scripts/verify-plugin.mjs
-└── service/                # moteur Python
-    ├── voice_service/      # FastAPI : app, engines, rendu Markdown → parole
-    ├── tests/              # pytest
-    ├── scripts/smoke_test.py
-    ├── systemd/
-    └── install.sh
+└── service/                # moteur Python FastAPI
 ```
-
-## Auteur
-
-Réalisé par **Neo035**.
 
 ## Licence
 

@@ -76,6 +76,14 @@ def test_short_real_speech_is_kept():
     assert result["duration"] == 0.5
 
 
+def test_auto_language_is_not_rewritten_to_french():
+    engines = _engine_with_fake("Hello.")
+    speech = (0.25 * np.sin(np.linspace(0, 80, 8000))).astype(np.float32)
+    result = engines.transcribe(encode_wav(speech, 16000), language="")
+    assert result["text"] == "Hello."
+    assert result["language"] == "auto"
+
+
 def test_encode_roundtrip_stays_mono_16k():
     samples = np.linspace(-0.2, 0.2, 1600, dtype=np.float32)
     raw = encode_wav(samples, 16000)

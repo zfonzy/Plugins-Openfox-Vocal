@@ -2,16 +2,13 @@ import type {
   DeclarativeNode,
   PluginDefinition,
   PluginHookPayload,
-  PluginMessageTransform,
-  PluginMessageTransformContext,
-  PluginMessageTransformResult,
   PluginRegistry,
 } from 'openfox/plugin'
 
-import { buildProgressLine, canSpeakProgress, describeToolCallPast, progressPhrase } from './progress.js'
 import {
   isLocalServiceUrl,
   readToggles,
+  recognitionOpen,
   runServiceAction,
   setPluginRunning,
   toggleValue,
@@ -21,29 +18,19 @@ import {
 } from './control.js'
 import { advanceTurn, buildFrameUrl, fetchHealth, standbyTurn, type VoiceTurn, type VoiceTurnEvent } from './service.js'
 import { DEFAULT_SETTINGS, normalizeSettings, settingsSchema, type VoiceSettings } from './settings.js'
-import { readFile, writeFile } from 'node:fs/promises'
+import { prepareUserUtterance, speechForReply, summarizeForSpeech } from './spoken.js'
+import { ReplyBus } from './replies.js'
+import { SubmissionGuard } from './submissions.js'
 
-import {
-  SPOKEN_SUMMARY_INSTRUCTION,
-  gateUtterance,
-  isEchoOfSpoken,
-  prepareUserUtterance,
-  speechForReply,
-  summarizeForSpeech,
-} from './spoken.js'
-
-interface ProgressEntry {
-  id: number
+interface SubmissionResult {
+  ok: boolean
+  status?: number
+  error?: string
   text: string
-  spoken?: string
-  at: number
 }
 
-const progressQueue: ProgressEntry[] = []
-const replyQueue: ProgressEntry[] = []
-let replyCursor = 0
-const recentActions: string[] = []
-let progressCursor = 0
+const replyBus = new ReplyBus()
+const submissions = new SubmissionGuard<SubmissionResult>()
 let lastHealthError: string | null = null
 
 function currentSettings(registry: PluginRegistry): VoiceSettings {
@@ -54,184 +41,163 @@ function currentSettings(registry: PluginRegistry): VoiceSettings {
   }
 }
 
-function applyWakeOverride(settings: VoiceSettings, stored: unknown): VoiceSettings {
-  if (stored === true || stored === 'true') return { ...settings, wakeWordEnabled: true }
-  if (stored === false || stored === 'false') return { ...settings, wakeWordEnabled: false }
-  return settings
+function sessionIdFrom(params: Record<string, unknown>, context?: { sessionId?: string }): string {
+  if (typeof params.sessionId === 'string' && params.sessionId) return params.sessionId
+  return typeof context?.sessionId === 'string' ? context.sessionId : ''
 }
 
-function pushProgress(text: string): void {
-  const phrase = progressPhrase(text)
-  if (!phrase || /terminé,\s*je te lis la réponse/i.test(phrase) || /system\s*prompt/i.test(phrase)) return
-  progressCursor += 1
-  progressQueue.push({ id: progressCursor, text: phrase, at: Date.now() })
-  while (progressQueue.length > 25) progressQueue.shift()
+async function renderSpeech(serviceUrl: string, text: string, readCode: boolean): Promise<string> {
+  const response = await fetch(`${serviceUrl.replace(/\/+$/, '')}/render`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      text,
+      format: 'markdown',
+      options: { read_code: readCode },
+    }),
+  })
+  if (!response.ok) throw new Error(`render HTTP ${response.status}`)
+  const payload = (await response.json()) as { spoken?: unknown }
+  return typeof payload.spoken === 'string' ? payload.spoken.trim() : ''
 }
 
 export function register(registry: PluginRegistry): void {
   const logger = registry.context.logger
   const store = registry.context.storage
   let turn: VoiceTurn = standbyTurn()
-  const effectiveSettings = (): VoiceSettings => applyWakeOverride(currentSettings(registry), store.get('wakeWordEnabled'))
 
   registry.registerSettings(settingsSchema)
-  registry.registerAsset('assets/voice.html')
-  registry.registerAsset('assets/voice.js')
-  registry.registerAsset('assets/voice.css')
-  registry.registerAsset('assets/control.html')
-  registry.registerAsset('assets/control.js')
-  registry.registerAsset('assets/control.css')
+  for (const asset of [
+    'assets/voice.html',
+    'assets/voice.js',
+    'assets/voice.css',
+    'assets/runtime.js',
+    'assets/voice-worklet.js',
+    'assets/control.html',
+    'assets/control.js',
+    'assets/control.css',
+  ]) {
+    registry.registerAsset(asset)
+  }
 
-  registry.registerRpc('voice.settings', () => effectiveSettings())
+  registry.registerRpc('voice.settings', () => currentSettings(registry))
 
   registry.registerRpc('voice.state', async () => {
-    const settings = effectiveSettings()
-    const toggles = readToggles(store)
-    const health = await fetchHealth(settings.serviceUrl)
-    return { ...toggles, settings, health }
+    const settings = currentSettings(registry)
+    return { ...readToggles(store), settings, health: await fetchHealth(settings.serviceUrl) }
   })
+
+  function publishState(): void {
+    registry.context.publish(undefined, 'voice.state', {
+      toggles: readToggles(store),
+      settings: currentSettings(registry),
+      at: Date.now(),
+    })
+  }
 
   registry.registerRpc('voice.setToggle', (params) => {
     const raw = String(params.target ?? 'stt')
-    const target: ToggleTarget = raw === 'tts' || raw === 'conversation' || raw === 'plugin' ? raw : 'stt'
+    const target: ToggleTarget = raw === 'tts' || raw === 'plugin' ? raw : 'stt'
     const current = readToggles(store)
     const flip = params.value === 'toggle'
     const requested = params.value !== false && params.value !== 'false'
     const value = flip ? !toggleValue(current, target) : requested
     const toggles = writeToggle(store, target, value)
+    publishState()
     logger.info('Voice toggle updated', { target, value })
     return toggles
   })
 
-  registry.registerRpc('voice.replies', (params) => {
-    const since = Number(params.since ?? 0)
-    const pluginOn = readToggles(store).pluginEnabled
-    return {
-      items: pluginOn ? replyQueue.filter((entry) => entry.id > since) : [],
-      cursor: replyCursor,
-    }
-  })
-
-  registry.registerRpc('voice.prepareSpeech', (params) => {
-    const settings = currentSettings(registry)
-    const raw = typeof params.text === 'string' ? params.text : ''
-    const text = speechForReply(raw, settings.replyTailLines)
-    return { text }
-  })
-
-  registry.registerRpc('voice.echo', (params) => {
-    const settings = currentSettings(registry)
-    const text = prepareUserUtterance(typeof params.text === 'string' ? params.text : '')
-    if (!text || !settings.echoTranscript || !readToggles(store).pluginEnabled) return { text: '', speak: false }
-    return { text, speak: true }
-  })
-
-  registry.registerRpc('voice.setWakeFilter', async (params) => {
-    const enabled = params.value === true || params.value === 'true' || params.value === '1'
-    store.set('wakeWordEnabled', enabled)
-    const voiceConfigPath = new URL('../config/voice.json', import.meta.url)
-    const raw = JSON.parse(await readFile(voiceConfigPath, 'utf8')) as Record<string, unknown>
-    raw.wakeWord = 'fox'
-    raw.wakeWordEnabled = enabled
-    await writeFile(voiceConfigPath, `${JSON.stringify(raw, null, 2)}\n`)
-    await fetch('http://127.0.0.1:10369/api/plugins/openfox-voice/settings', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ values: { wakeWordEnabled: enabled, wakeWord: 'fox' } }),
-    }).catch(() => undefined)
-    logger.info('Wake filter updated', { enabled })
-    return { wakeWordEnabled: enabled, wakeWord: 'fox' }
+  registry.registerRpc('voice.settingsChanged', () => {
+    publishState()
+    return { ok: true, settings: currentSettings(registry) }
   })
 
   registry.registerRpc('voice.turn', (params) => {
     const event = String(params.event ?? '') as VoiceTurnEvent
-    if (event === 'capture' || event === 'reply' || event === 'speak' || event === 'speak-end' || event === 'stop' || event === 'error') {
+    if (['capture', 'reply', 'speak', 'speak-end', 'stop', 'error'].includes(event)) {
       turn = advanceTurn(turn, event)
     }
     return turn
   })
 
-  registry.registerRpc('voice.submit', async (params, context) => {
-    const settings = effectiveSettings()
-    const phrase = gateUtterance(
-      typeof params.text === 'string' ? params.text : '',
-      settings.wakeWordEnabled,
-      settings.wakeWord,
+  registry.registerRpc('voice.submit', async (params) => {
+    const phrase = prepareUserUtterance(typeof params.text === 'string' ? params.text : '')
+    const sessionId = sessionIdFrom(params)
+    const utteranceId = typeof params.utteranceId === 'string' && params.utteranceId
+      ? params.utteranceId
+      : ''
+    if (!phrase) return { ok: false, error: 'vide', text: '' }
+    if (!utteranceId) return { ok: false, error: 'utterance', text: phrase }
+    const toggles = readToggles(store)
+    if (!recognitionOpen(toggles)) return { ok: false, error: toggles.pluginEnabled ? 'micro' : 'arrêté', text: phrase }
+    if (!sessionId) return { ok: false, error: 'session', text: phrase }
+    return submissions.run(`${sessionId}:${utteranceId}`, async () => {
+      turn = advanceTurn(turn, 'capture')
+      logger.info('Voice transcript accepted for authenticated browser delivery', { sessionId, utteranceId, chars: phrase.length })
+      return { ok: true, delivery: 'browser', text: phrase }
+    })
+  })
+
+  registry.registerRpc('voice.stop', (params, context) => {
+    const sessionId = sessionIdFrom(params)
+    replyBus.suppress(sessionId)
+    turn = standbyTurn()
+    return { ok: true, taskCancelled: false }
+  })
+
+  registry.registerRpc('voice.resumeReplies', (params, context) => {
+    const sessionId = sessionIdFrom(params)
+    const at = typeof params.at === 'number' ? params.at : Date.now()
+    replyBus.resume(sessionId, at)
+    return { ok: true }
+  })
+
+  registry.registerRpc('voice.replies', (params, context) => {
+    const sessionId = sessionIdFrom(params)
+    return replyBus.drain(
+      sessionId,
+      Number(params.since ?? 0),
+      params.initialize === true || params.initialize === 'true',
     )
-    const sessionId =
-      (typeof params.sessionId === 'string' && params.sessionId) ||
-      (typeof context?.sessionId === 'string' ? context.sessionId : '')
-    if (!phrase) return { ok: false, error: settings.wakeWordEnabled ? 'filtre' : 'vide' }
-    const spokenText = store.get('lastSpoken.text')
-    const spokenAt = store.get('lastSpoken.at')
-    if (
-      typeof spokenText === 'string' &&
-      typeof spokenAt === 'number' &&
-      Date.now() - spokenAt < 15000 &&
-      isEchoOfSpoken(phrase, spokenText)
-    ) {
-      logger.info('Voice transcript dropped as echo', { chars: phrase.length })
-      return { ok: false, error: 'echo', text: phrase }
-    }
-    const sentText = store.get('lastSubmit.text')
-    const sentAt = store.get('lastSubmit.at')
-    if (
-      typeof sentText === 'string' &&
-      typeof sentAt === 'number' &&
-      Date.now() - sentAt < 8000 &&
-      isEchoOfSpoken(phrase, sentText)
-    ) {
-      logger.info('Voice transcript dropped as duplicate', { chars: phrase.length })
-      return { ok: false, error: 'doublon', text: phrase }
-    }
-    if (!readToggles(store).pluginEnabled) return { ok: false, error: 'arrêté' }
-    if (!sessionId) return { ok: false, error: 'session' }
-    turn = advanceTurn(turn, 'capture')
-    store.set('lastSubmit.text', phrase)
-    store.set('lastSubmit.at', Date.now())
-    try {
-      const response = await fetch(`http://127.0.0.1:10369/api/sessions/${encodeURIComponent(sessionId)}/message`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ content: phrase }),
-      })
-      if (!response.ok) {
-        turn = advanceTurn(turn, 'error')
-        logger.info('Voice transcript rejected', { sessionId, chars: phrase.length, status: response.status })
-        return { ok: false, status: response.status, text: phrase }
-      }
-      logger.info('Voice transcript sent', { sessionId, chars: phrase.length, status: response.status })
-      return { ok: true, status: response.status, text: phrase }
-    } catch (error) {
-      turn = advanceTurn(turn, 'error')
-      logger.warn('Voice transcript failed', { sessionId, error: String(error) })
-      return { ok: false, error: 'echec', text: phrase }
-    }
+  })
+
+  registry.registerRpc('voice.prepareSpeech', async (params) => {
+    const settings = currentSettings(registry)
+    const raw = typeof params.text === 'string' ? params.text : ''
+    const cleaned = speechForReply(raw)
+    if (!cleaned) return { text: '' }
+    const text = await renderSpeech(
+      settings.serviceUrl,
+      cleaned,
+      params.readCode === true || settings.readCode,
+    )
+    return { text }
   })
 
   registry.registerRpc('voice.plugin', async (params) => {
     const settings = currentSettings(registry)
     const action = String(params.action ?? 'status')
     let service = { ok: true, output: '' }
-    if (action === 'stop') {
-      setPluginRunning(store, false)
-      if (isLocalServiceUrl(settings.serviceUrl)) service = await runServiceAction('stop')
-    } else if (action === 'start') {
-      setPluginRunning(store, true)
-      if (isLocalServiceUrl(settings.serviceUrl)) service = await runServiceAction('start')
-    } else if (action === 'restart') {
-      setPluginRunning(store, true)
-      if (isLocalServiceUrl(settings.serviceUrl)) service = await runServiceAction('restart')
+    if (action === 'stop' || action === 'start' || action === 'restart') {
+      setPluginRunning(store, action !== 'stop')
+      replyBus.clear()
+      submissions.clear()
+      store.set('lastSpoken.text', '')
+      store.set('lastSpoken.at', 0)
+      if (isLocalServiceUrl(settings.serviceUrl)) service = await runServiceAction(action)
+      publishState()
     }
     logger.info('Voice plugin power', { action, serviceOk: service.ok })
     return { action, ok: service.ok, output: service.output, ...readToggles(store) }
   })
 
   registry.registerRpc('voice.recordSpoken', (params) => {
-    const text = typeof params.text === 'string' ? params.text.slice(0, 4000) : ''
+    const text = typeof params.text === 'string' ? params.text.slice(0, 20000) : ''
     if (!text) return { ok: false }
     store.set('lastSpoken.text', text)
     store.set('lastSpoken.at', Date.now())
+    store.set('lastSpoken.messageId', typeof params.messageId === 'string' ? params.messageId : '')
     return { ok: true, chars: text.length }
   })
 
@@ -241,57 +207,35 @@ export function register(registry: PluginRegistry): void {
     return { ok: true }
   })
 
-  registry.registerRpc('voice.lastSpoken', () => {
-    const text = store.get('lastSpoken.text')
-    const at = store.get('lastSpoken.at')
-    return {
-      text: typeof text === 'string' ? text : '',
-      at: typeof at === 'number' ? at : 0,
-    }
-  })
+  registry.registerRpc('voice.lastSpoken', () => ({
+    text: typeof store.get('lastSpoken.text') === 'string' ? store.get('lastSpoken.text') : '',
+    at: typeof store.get('lastSpoken.at') === 'number' ? store.get('lastSpoken.at') : 0,
+    messageId: typeof store.get('lastSpoken.messageId') === 'string' ? store.get('lastSpoken.messageId') : '',
+  }))
 
   registry.registerRpc('voice.service', async (params) => {
     const settings = currentSettings(registry)
-    if (!isLocalServiceUrl(settings.serviceUrl)) {
-      return { ok: false, output: 'service non local : action refusée' }
-    }
-    const action = String(params.action ?? 'status') as ServiceAction
-    return runServiceAction(action)
+    if (!isLocalServiceUrl(settings.serviceUrl)) return { ok: false, output: 'service non local : action refusée' }
+    return runServiceAction(String(params.action ?? 'status') as ServiceAction)
   })
 
   registry.registerRpc('voice.status', async () => {
     const settings = currentSettings(registry)
     const health = await fetchHealth(settings.serviceUrl)
-    if (!health.ok) {
-      lastHealthError = health.error ?? health.lastError ?? 'service indisponible'
-    } else {
-      lastHealthError = null
-    }
+    lastHealthError = health.ok ? null : health.error ?? health.lastError ?? 'service indisponible'
     return { ...health, serviceUrl: settings.serviceUrl }
   })
 
-  registry.registerRpc('voice.progress', (params) => {
-    const since = Number(params.since ?? 0)
-    const settings = currentSettings(registry)
-    if (!settings.progressNotes) return { lines: [], cursor: progressCursor }
-    return {
-      lines: progressQueue.filter((entry) => entry.id > since).map((entry) => entry.text),
-      cursor: progressCursor,
-    }
-  })
-
-  registry.registerRpc('voice.preview', async (params) => {
-    const settings = currentSettings(registry)
-    const text = typeof params.text === 'string' && params.text.trim() ? params.text : 'Bonjour, la voix locale fonctionne.'
-    const summary = summarizeForSpeech(text)
-    return { text: summary, settings }
+  registry.registerRpc('voice.preview', (params) => {
+    const text = typeof params.text === 'string' && params.text.trim()
+      ? params.text
+      : 'Bonjour, la voix locale fonctionne.'
+    return { text: summarizeForSpeech(text), settings: currentSettings(registry) }
   })
 
   registry.registerRpc('voice.frame', (params, context) => {
-    const settings = effectiveSettings()
-    const sessionId =
-      (typeof context?.sessionId === 'string' && context.sessionId) ||
-      (typeof params.sessionId === 'string' ? params.sessionId : '')
+    const settings = currentSettings(registry)
+    const sessionId = sessionIdFrom(params)
     if (!sessionId) {
       const node: DeclarativeNode = {
         type: 'callout',
@@ -310,11 +254,8 @@ export function register(registry: PluginRegistry): void {
         language: settings.language,
         voice: settings.voice,
         speed: settings.speed,
-        autoSend: settings.autoSend,
         readReplies: settings.readReplies && toggles.ttsEnabled,
-        readMode: settings.readMode,
         readCode: settings.readCode,
-        progressNotes: settings.progressNotes && toggles.ttsEnabled,
         hotkey: settings.hotkey,
         inputDevice: settings.inputDevice,
         sensitivity: settings.sensitivity,
@@ -322,11 +263,8 @@ export function register(registry: PluginRegistry): void {
         maxSeconds: settings.maxSeconds,
         sttEnabled: toggles.pluginEnabled && toggles.sttEnabled,
         ttsEnabled: toggles.pluginEnabled && toggles.ttsEnabled,
-        conversation: toggles.pluginEnabled && toggles.conversation,
+        conversation: toggles.pluginEnabled,
         pluginEnabled: toggles.pluginEnabled,
-        echoTranscript: settings.echoTranscript,
-        replyTailLines: settings.replyTailLines,
-        wakeWordEnabled: settings.wakeWordEnabled,
       }),
       height: 68,
       width: '100%',
@@ -373,7 +311,7 @@ export function register(registry: PluginRegistry): void {
     title: { en: 'Voice control', fr: 'Pilotage vocal' },
     size: 'md',
     kind: 'iframe',
-    url: `${currentSettings(registry).assetBase}/assets/control.html`,
+    url: 'control.html',
   })
 
   registry.registerSettingsTab({
@@ -387,28 +325,9 @@ export function register(registry: PluginRegistry): void {
         tone: 'info',
         title: { en: 'Local speech engine', fr: 'Moteur vocal local' },
         text: {
-          en: 'Install the Python service from the repository (service/install.sh) then reload this tab to check the status.',
-          fr: 'Installe le service Python depuis le dépôt (service/install.sh) puis recharge cet onglet pour vérifier l’état.',
+          en: 'Install the Python service from service/install.sh, then check its status.',
+          fr: 'Installe le service Python depuis service/install.sh, puis vérifie son état.',
         },
-      },
-      {
-        type: 'stack',
-        direction: 'row',
-        gap: 'sm',
-        children: [
-          {
-            type: 'button',
-            label: { en: 'Check status', fr: 'Vérifier l’état' },
-            variant: 'default',
-            onActivate: { kind: 'rpc', method: 'voice.status' },
-          },
-          {
-            type: 'button',
-            label: { en: 'Dictation shortcut', fr: 'Raccourci de dictée' },
-            variant: 'ghost',
-            onActivate: { kind: 'rpc', method: 'voice.settings' },
-          },
-        ],
       },
       {
         type: 'details',
@@ -417,8 +336,8 @@ export function register(registry: PluginRegistry): void {
           {
             type: 'text',
             text: {
-              en: 'Dictation sends microphone audio to the local service (faster-whisper). Replies are read by Kokoro, either through the spoken summary written by the model or the full rendered reply.',
-              fr: 'Bouton reconnaissance : la veille capte la phrase, l’affiche, la dit, puis l’envoie au modèle. Bouton synthèse : seules les dernières lignes de la réponse finale sont lues, sans code ni section pensée. Bouton arrêt : coupe le plugin, un second clic le relance.',
+              en: 'Voice input interrupts speech. Stop only mutes playback; a new question is sent once and each final assistant reply is read once.',
+              fr: 'La parole interrompt la voix. Stop coupe seulement la lecture ; une nouvelle question est envoyée une fois et chaque réponse finale est lue une fois.',
             },
             muted: true,
           },
@@ -427,73 +346,29 @@ export function register(registry: PluginRegistry): void {
     ],
   })
 
-  registry.registerHook('tool.completed', (payload: PluginHookPayload) => {
-    const settings = currentSettings(registry)
-    const toggles = readToggles(store)
-    if (!canSpeakProgress(toggles.pluginEnabled, settings.progressNotes, toggles.ttsEnabled)) return
-    const line = buildProgressLine(payload.data)
-    if (line) pushProgress(line)
-    const toolName = typeof payload.data?.toolName === 'string' ? payload.data.toolName : ''
-    if (toolName) {
-      const rawArgs = (payload.data?.args ?? payload.data?.arguments ?? {}) as Record<string, unknown>
-      const past = describeToolCallPast(toolName, typeof rawArgs === 'string' ? {} : rawArgs)
-      if (past && !recentActions.includes(past)) {
-        recentActions.push(past)
-        while (recentActions.length > 4) recentActions.shift()
-      }
-    }
+  registry.registerRpc('voice.stageReply', (params) => {
+    const sessionId = typeof params.sessionId === 'string' ? params.sessionId : ''
+    const messageId = typeof params.messageId === 'string' ? params.messageId : ''
+    const role = typeof params.role === 'string' ? params.role : ''
+    const text = typeof params.text === 'string' ? params.text : ''
+    const streaming = params.streaming === true
+    if (role !== 'assistant' || streaming || !readToggles(store).pluginEnabled) return { ok: false }
+    const staged = replyBus.stage(sessionId, messageId, text)
+    if (staged) replyBus.publishAll(sessionId)
+    return { ok: staged }
   })
 
   registry.registerHook('message.created', (payload: PluginHookPayload) => {
     const data = payload.data ?? {}
-    const segments = Array.isArray(data.segments) ? (data.segments as Record<string, unknown>[]) : []
-    const text = segments
-      .filter((segment) => segment && segment.type === 'text' && typeof segment.content === 'string')
-      .map((segment) => String(segment.content))
-      .join('\n')
-      .trim()
+    const messageId = typeof data.messageId === 'string' ? data.messageId : ''
     const role = typeof data.role === 'string' ? data.role : ''
-    if (role && role !== 'assistant') return
-    if (!text || !readToggles(store).pluginEnabled) return
-    const spoken = speechForReply(text, currentSettings(registry).replyTailLines)
-    if (!spoken) return
-    replyCursor += 1
-    replyQueue.push({ id: replyCursor, text, spoken, at: Date.now() })
-    while (replyQueue.length > 10) replyQueue.shift()
+    if (!messageId || role !== 'assistant' || data.partial === true || !payload.sessionId) return
+    registry.context.publish(undefined, 'voice.reply.ready', { sessionId: payload.sessionId, messageId })
   })
 
-  registry.registerHook('turn.completed', () => {
-    recentActions.length = 0
+  registry.registerHook('session.created', (payload: PluginHookPayload) => {
+    replyBus.clear(payload.sessionId)
   })
-
-  registry.registerHook('session.created', () => {
-    progressQueue.length = 0
-    progressCursor = 0
-    recentActions.length = 0
-  })
-
-  const transform: PluginMessageTransform = {
-    id: 'voice-spoken-summary',
-    priority: 40,
-    transform(
-      messages: Parameters<PluginMessageTransform['transform']>[0],
-      context: PluginMessageTransformContext,
-    ): PluginMessageTransformResult {
-      const settings = currentSettings(registry)
-      const toggles = readToggles(store)
-      if (!toggles.pluginEnabled || !settings.readReplies || settings.readMode !== 'summary' || !toggles.ttsEnabled) {
-        return { messages }
-      }
-      const alreadyPresent = context.systemPrompt.includes('<!-- say:')
-      if (alreadyPresent) return { messages }
-      logger.debug('Injecting spoken summary instruction', { sessionId: context.sessionId })
-      return {
-        messages,
-        systemPrompt: `${context.systemPrompt}\n\n${SPOKEN_SUMMARY_INSTRUCTION}`,
-      }
-    },
-  }
-  registry.registerMessageTransform(transform)
 
   void (async () => {
     const settings = currentSettings(registry)
@@ -509,19 +384,15 @@ export function register(registry: PluginRegistry): void {
       })
       return
     }
-    logger.info('Voice service online', {
-      gpu: health.gpu,
-      model: health.stt?.model,
-      voice: health.tts?.voice,
-    })
+    logger.info('Voice service online', { gpu: health.gpu, model: health.stt?.model, voice: health.tts?.voice })
   })().catch((error: unknown) => {
     logger.warn('Voice startup check failed', { error: String(error), lastHealthError })
   })
 }
 
 export function deactivate(): void {
-  progressQueue.length = 0
-  progressCursor = 0
+  replyBus.clear()
+  submissions.clear()
 }
 
 const definition: PluginDefinition = { register, deactivate }

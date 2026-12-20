@@ -1,7 +1,7 @@
 {
   "name": "openfox-voice",
-  "version": "1.0.0",
-  "description": "Dictée vocale et synthèse des réponses du chat, 100% local sur GPU (faster-whisper + Kokoro)",
+  "version": "2.0.0",
+  "description": "Dictée Parakeet et synthèse Piper/Pocket TTS/Canora 100 % locales pour OpenFox",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -12,15 +12,17 @@
     "CHANGELOG.md"
   ],
   "scripts": {
-    "build": "tsup",
+    "build": "tsup && tsup --config tsup.browser.config.ts",
     "test": "vitest run --passWithNoTests",
+    "test:browser": "node scripts/verify-browser.mjs",
+    "benchmark:audio": "node scripts/benchmark-audio.mjs",
     "typecheck": "tsc --noEmit"
   },
   "openfox": {
     "apiVersion": 2,
     "entry": "./dist/index.js",
     "displayName": "OpenFox Voice",
-    "description": "Dictée vocale et lecture des réponses par une voix locale (faster-whisper large-v3-turbo + Kokoro-82M sur GPU).",
+    "description": "Dictée Parakeet et lecture locale avec Piper, Pocket TTS ou Canora.",
     "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\" fill=\"none\"><rect x=\"24\" y=\"8\" width=\"16\" height=\"30\" rx=\"8\" fill=\"#4C6FFF\"/><path d=\"M14 32a18 18 0 0 0 36 0\" stroke=\"#4C6FFF\" stroke-width=\"4\" stroke-linecap=\"round\"/><path d=\"M32 50v8\" stroke=\"#4C6FFF\" stroke-width=\"4\" stroke-linecap=\"round\"/></svg>",
     "capabilities": [
       "settings",
@@ -28,7 +30,6 @@
       "hooks",
       "rpc",
       "assets",
-      "transforms",
       "notifications"
     ],
     "timeoutMs": 20000
@@ -39,10 +40,10 @@
   "devDependencies": {
     "@types/node": "^22.10.2",
     "openfox": "^2.0.161",
+    "playwright": "^1.63.0",
     "tsup": "^8.4.0",
     "typescript": "^5.7.3",
     "vitest": "^3.0.5"
   },
-  "license": "MIT",
-  "author": "Neo035"
+  "license": "MIT"
 }

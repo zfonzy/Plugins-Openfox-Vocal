@@ -2,7 +2,16 @@
   'use strict'
 
   const PLUGIN_ID = 'openfox-voice'
-  const TOKEN = window.localStorage.getItem('openfox_token') || ''
+  const params = new URLSearchParams(window.location.search)
+  const TOKEN = params.get('token') || readStoredToken()
+
+  function readStoredToken() {
+    try {
+      return window.localStorage.getItem('openfox_token') || ''
+    } catch (_) {
+      return ''
+    }
+  }
 
   const els = {
     badge: document.getElementById('badge'),
@@ -22,8 +31,6 @@
     sens: document.getElementById('set-sens'),
     voice: document.getElementById('set-voice'),
     speed: document.getElementById('set-speed'),
-    readMode: document.getElementById('set-readmode'),
-    autoSend: document.getElementById('set-autosend'),
     save: document.getElementById('save'),
     saveState: document.getElementById('save-state'),
     spokenMeta: document.getElementById('spoken-meta'),
@@ -110,10 +117,8 @@
         state.settings = result.settings
         els.voice.value = result.settings.voice
         els.speed.value = String(result.settings.speed)
-        els.readMode.value = result.settings.readMode
         els.sens.value = String(result.settings.sensitivity || 1)
         void loadMicrophones(result.settings.inputDevice || '')
-        els.autoSend.value = result.settings.autoSend ? '1' : '0'
       }
       return result
     } catch (error) {
@@ -165,8 +170,6 @@
       sensitivity: Number(els.sens.value) || 1,
       voice: els.voice.value.trim() || 'piper-siwis',
       speed: Number(els.speed.value) || 1,
-      readMode: els.readMode.value,
-      autoSend: els.autoSend.value === '1',
     }
     els.saveState.textContent = 'Enregistrement…'
     try {
@@ -175,7 +178,9 @@
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ values, scope: 'global' }),
       })
-      els.saveState.textContent = response.ok ? 'Enregistré' : `Échec (${response.status})`
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      await rpc('voice.settingsChanged', {})
+      els.saveState.textContent = 'Enregistré'
       state.settings = Object.assign({}, state.settings, values)
     } catch (error) {
       els.saveState.textContent = 'Échec réseau'
@@ -272,44 +277,26 @@
     let stream
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-    } catch (error) {
-      els.testOut.textContent = 'Micro refusé'
+      const recorder = new MediaRecorder(stream)
+      const chunks = []
+      recorder.ondataavailable = function (event) {
+        if (event.data.size > 0) chunks.push(event.data)
+      }
+      const stopped = new Promise(function (resolve) {
+        recorder.onstop = resolve
+      })
+      recorder.start()
+      await new Promise(function (resolve) { setTimeout(resolve, 3000) })
+      recorder.stop()
+      await stopped
+      stream.getTracks().forEach(function (track) { track.stop() })
       state.recording = false
-      return
-    }
-    const context = new (window.AudioContext || window.webkitAudioContext)()
-    const source = context.createMediaStreamSource(stream)
-    const processor = context.createScriptProcessor(2048, 1, 1)
-    const chunks = []
-    processor.onaudioprocess = function (event) {
-      const input = event.inputBuffer.getChannelData(0)
-      const copy = new Float32Array(input.length)
-      copy.set(input)
-      chunks.push(copy)
-    }
-    source.connect(processor)
-    processor.connect(context.destination)
 
-    await new Promise(function (resolve) {
-      setTimeout(resolve, 3000)
-    })
-
-    processor.disconnect()
-    source.disconnect()
-    stream.getTracks().forEach(function (track) {
-      track.stop()
-    })
-    const rate = context.sampleRate
-    await context.close()
-    state.recording = false
-
-    const merged = downsample(merge(chunks), rate)
-    const blob = encodeWav(merged, 16000)
-    els.testOut.textContent = 'Transcription…'
-    try {
+      els.testOut.textContent = 'Transcription…'
       const form = new FormData()
-      form.append('audio', blob, 'test.wav')
-      const response = await fetch(`${serviceUrl()}/stt?language=${encodeURIComponent((state.settings && state.settings.language) || 'fr')}`, {
+      form.append('audio', new Blob(chunks, { type: recorder.mimeType }), 'test.webm')
+      const language = (state.settings && state.settings.language) || 'fr'
+      const response = await fetch(`${serviceUrl()}/stt?language=${encodeURIComponent(language === 'auto' ? '' : language)}`, {
         method: 'POST',
         body: form,
       })
@@ -319,71 +306,10 @@
         ? `« ${payload.text} » · ${payload.latency_ms} ms`
         : 'Aucune parole détectée'
     } catch (error) {
+      if (stream) stream.getTracks().forEach(function (track) { track.stop() })
+      state.recording = false
       els.testOut.textContent = `Dictée indisponible : ${error.message || error}`
     }
-  }
-
-  function merge(chunks) {
-    let total = 0
-    chunks.forEach(function (chunk) {
-      total += chunk.length
-    })
-    const merged = new Float32Array(total)
-    let offset = 0
-    chunks.forEach(function (chunk) {
-      merged.set(chunk, offset)
-      offset += chunk.length
-    })
-    return merged
-  }
-
-  function downsample(buffer, sourceRate) {
-    if (sourceRate === 16000) return buffer
-    const ratio = sourceRate / 16000
-    const length = Math.floor(buffer.length / ratio)
-    const output = new Float32Array(length)
-    for (let index = 0; index < length; index += 1) {
-      const position = index * ratio
-      const left = Math.floor(position)
-      const right = Math.min(buffer.length - 1, left + 1)
-      const weight = position - left
-      output[index] = buffer[left] * (1 - weight) + buffer[right] * weight
-    }
-    return output
-  }
-
-  function encodeWav(samples, sampleRate) {
-    const buffer = new ArrayBuffer(44 + samples.length * 2)
-    const view = new DataView(buffer)
-    const write = function (offset, text) {
-      for (let index = 0; index < text.length; index += 1) view.setUint8(offset + index, text.charCodeAt(index))
-    }
-    write(0, 'RIFF')
-    view.setUint32(4, 36 + samples.length * 2, true)
-    write(8, 'WAVE')
-    write(12, 'fmt ')
-    view.setUint32(16, 16, true)
-    view.setUint16(20, 1, true)
-    view.setUint16(22, 1, true)
-    view.setUint32(24, sampleRate, true)
-    view.setUint32(28, sampleRate * 2, true)
-    view.setUint16(32, 2, true)
-    view.setUint16(34, 16, true)
-    write(36, 'data')
-    view.setUint32(40, samples.length * 2, true)
-    let peak = 0
-    for (let index = 0; index < samples.length; index += 1) {
-      const magnitude = Math.abs(samples[index])
-      if (magnitude > peak) peak = magnitude
-    }
-    const gain = peak > 0.0001 && peak < 0.5 ? Math.min(16, 0.85 / peak) : 1
-    let offset = 44
-    for (let index = 0; index < samples.length; index += 1) {
-      const value = Math.max(-1, Math.min(1, samples[index] * gain))
-      view.setInt16(offset, value < 0 ? value * 0x8000 : value * 0x7fff, true)
-      offset += 2
-    }
-    return new Blob([view], { type: 'audio/wav' })
   }
 
   els.stt.addEventListener('click', function () {
@@ -427,8 +353,8 @@
   void loadSpoken()
   setInterval(function () {
     void loadSpoken()
-  }, 8000)
+  }, 15000)
   setInterval(function () {
     void refresh()
-  }, 5000)
+  }, 10000)
 })()

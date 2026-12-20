@@ -4,6 +4,23 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PORT="${OPENFOX_VOICE_PORT:-8791}"
 HOST="${OPENFOX_VOICE_HOST:-127.0.0.1}"
+case "$HOST" in
+  127.0.0.1|localhost|::1) ;;
+  *)
+    echo "OPENFOX_VOICE_HOST doit rester en boucle locale (127.0.0.1, localhost ou ::1)." >&2
+    exit 1
+    ;;
+esac
+case "$PORT" in
+  ''|*[!0-9]*)
+    echo "OPENFOX_VOICE_PORT doit être un nombre entre 1 et 65535." >&2
+    exit 1
+    ;;
+esac
+if [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
+  echo "OPENFOX_VOICE_PORT doit être un nombre entre 1 et 65535." >&2
+  exit 1
+fi
 VENV="$HERE/.venv"
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 UNIT_FILE="$UNIT_DIR/openfox-voice.service"
@@ -14,7 +31,7 @@ if ! command -v uv >/dev/null 2>&1; then
 fi
 
 if ! command -v espeak-ng >/dev/null 2>&1; then
-  echo "espeak-ng est requis pour la voix française de Kokoro." >&2
+  echo "espeak-ng est requis pour le G2P français de Canora." >&2
   echo "  sudo apt-get install -y espeak-ng" >&2
   exit 1
 fi

@@ -16,9 +16,7 @@ export async function fetchHealth(baseUrl: string, timeoutMs = 4000): Promise<Se
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
     const response = await fetch(`${baseUrl.replace(/\/+$/, '')}/health`, { signal: controller.signal })
-    if (!response.ok) {
-      return { ok: false, reachable: true, error: `HTTP ${response.status}` }
-    }
+    if (!response.ok) return { ok: false, reachable: true, error: `HTTP ${response.status}` }
     const payload = (await response.json()) as Record<string, unknown>
     return {
       ok: payload.ok === true,
@@ -32,8 +30,7 @@ export async function fetchHealth(baseUrl: string, timeoutMs = 4000): Promise<Se
       lastError: (payload.last_error as string | null) ?? null,
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    return { ok: false, reachable: false, error: message }
+    return { ok: false, reachable: false, error: error instanceof Error ? error.message : String(error) }
   } finally {
     clearTimeout(timer)
   }
@@ -46,11 +43,8 @@ export function buildFrameUrl(options: {
   language: string
   voice: string
   speed: number
-  autoSend: boolean
   readReplies: boolean
-  readMode: 'summary' | 'full'
   readCode: boolean
-  progressNotes: boolean
   hotkey: string
   inputDevice?: string
   sensitivity?: number
@@ -60,9 +54,6 @@ export function buildFrameUrl(options: {
   ttsEnabled?: boolean
   conversation?: boolean
   pluginEnabled?: boolean
-  echoTranscript?: boolean
-  replyTailLines?: number
-  wakeWordEnabled?: boolean
 }): string {
   const params = new URLSearchParams({
     session: options.sessionId,
@@ -70,11 +61,8 @@ export function buildFrameUrl(options: {
     language: options.language,
     voice: options.voice,
     speed: String(options.speed),
-    autosend: options.autoSend ? '1' : '0',
     read: options.readReplies ? '1' : '0',
-    readmode: options.readMode,
     readcode: options.readCode ? '1' : '0',
-    progress: options.progressNotes ? '1' : '0',
     hotkey: options.hotkey,
     mic: options.inputDevice || '',
     sens: String(options.sensitivity ?? 1),
@@ -84,11 +72,8 @@ export function buildFrameUrl(options: {
     tts: options.ttsEnabled === false ? '0' : '1',
     conv: options.conversation ? '1' : '0',
     plugin: options.pluginEnabled === false ? '0' : '1',
-    echo: options.echoTranscript === false ? '0' : '1',
-    tail: String(options.replyTailLines ?? 4),
-    fox: options.wakeWordEnabled ? '1' : '0',
   })
-  const base = options.assetBase.replace(/\/+$/, '')
+  const base = options.assetBase.replace(/\/+$/, '').replace(/\/assets$/, '')
   return `${base}/assets/voice.html?${params.toString()}`
 }
 
@@ -108,18 +93,18 @@ export function standbyTurn(): VoiceTurn {
 
 export function advanceTurn(turn: VoiceTurn, event: VoiceTurnEvent): VoiceTurn {
   if (event === 'stop' || event === 'speak-end' || event === 'error') return standbyTurn()
-  if (event === 'capture') return { phase: 'processing', micOpen: false, synthesisAllowed: true }
-  if (event === 'reply') return { phase: 'reply', micOpen: false, synthesisAllowed: true }
-  if (event === 'speak') return { phase: 'speaking', micOpen: false, synthesisAllowed: true }
+  if (event === 'capture') return { phase: 'processing', micOpen: false, synthesisAllowed: false }
+  if (event === 'reply') return { phase: 'reply', micOpen: true, synthesisAllowed: true }
+  if (event === 'speak') return { phase: 'speaking', micOpen: true, synthesisAllowed: true }
   return turn
 }
 
-export function canAcceptTranscript(_turn: VoiceTurn): boolean {
-  return true
+export function canAcceptTranscript(turn: VoiceTurn): boolean {
+  return turn.phase !== 'processing'
 }
 
 export function canStartSynthesis(turn: VoiceTurn): boolean {
-  return turn.synthesisAllowed
+  return turn.synthesisAllowed && turn.phase !== 'processing'
 }
 
 export function micLockVisible(turn: VoiceTurn): boolean {

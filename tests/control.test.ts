@@ -5,6 +5,7 @@ import {
   describeToggles,
   isLocalServiceUrl,
   readToggles,
+  recognitionOpen,
   toggleValue,
   writeToggle,
 } from '../src/control.js'
@@ -64,6 +65,14 @@ describe('isLocalServiceUrl', () => {
   it('rejects remote hosts and garbage', () => {
     expect(isLocalServiceUrl('http://10.0.0.5:8791')).toBe(false)
     expect(isLocalServiceUrl('nope')).toBe(false)
+  })
+})
+
+describe('recognitionOpen', () => {
+  it('closes recognition when the plugin or the microphone is off', () => {
+    expect(recognitionOpen({ ...DEFAULT_TOGGLES })).toBe(true)
+    expect(recognitionOpen({ ...DEFAULT_TOGGLES, pluginEnabled: false })).toBe(false)
+    expect(recognitionOpen({ ...DEFAULT_TOGGLES, sttEnabled: false })).toBe(false)
   })
 })
 
