@@ -68,6 +68,12 @@ assert.equal(typeof definition.register, 'function', 'default export keeps the p
 
 await definition.register(registry)
 
+const contextDescriptor = Object.getOwnPropertyDescriptor(registry, 'context')
+Object.defineProperty(registry, 'context', {
+  configurable: true,
+  get() { throw new Error('Plugin context is only available while a plugin is registering') },
+})
+
 assert.equal(registrations.settings.length, 1, 'one settings schema')
 assert.ok(registrations.settings[0].fields.length >= 10, 'settings schema exposes the voice options')
 
@@ -192,5 +198,7 @@ try {
 } finally {
   globalThis.fetch = originalFetch
 }
+
+if (contextDescriptor) Object.defineProperty(registry, 'context', contextDescriptor)
 
 console.log('plugin verification OK')

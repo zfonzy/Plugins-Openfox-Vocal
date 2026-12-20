@@ -33,9 +33,11 @@ const replyBus = new ReplyBus()
 const submissions = new SubmissionGuard<SubmissionResult>()
 let lastHealthError: string | null = null
 
-function currentSettings(registry: PluginRegistry): VoiceSettings {
+type SettingsReader = () => Record<string, unknown>
+
+function currentSettings(readSettings: SettingsReader): VoiceSettings {
   try {
-    return normalizeSettings(registry.context.settings('global') as Record<string, unknown>)
+    return normalizeSettings(readSettings())
   } catch {
     return { ...DEFAULT_SETTINGS }
   }
@@ -64,6 +66,11 @@ async function renderSpeech(serviceUrl: string, text: string, readCode: boolean)
 export function register(registry: PluginRegistry): void {
   const logger = registry.context.logger
   const store = registry.context.storage
+  const readSettings = (): Record<string, unknown> => registry.context.settings('global') as Record<string, unknown>
+  const publish = registry.context.publish.bind(registry.context)
+  const notify = registry.context.notify.bind(registry.context)
+  const version = registry.context.version
+  const getSettings = (): VoiceSettings => currentSettings(readSettings)
   let turn: VoiceTurn = standbyTurn()
 
   registry.registerSettings(settingsSchema)
@@ -80,17 +87,17 @@ export function register(registry: PluginRegistry): void {
     registry.registerAsset(asset)
   }
 
-  registry.registerRpc('voice.settings', () => currentSettings(registry))
+  registry.registerRpc('voice.settings', () => getSettings())
 
   registry.registerRpc('voice.state', async () => {
-    const settings = currentSettings(registry)
-    return { ...readToggles(store), settings, health: await fetchHealth(settings.serviceUrl) }
+    const current = getSettings()
+    return { ...readToggles(store), settings: current, health: await fetchHealth(current.serviceUrl) }
   })
 
   function publishState(): void {
-    registry.context.publish(undefined, 'voice.state', {
+    publish(undefined, 'voice.state', {
       toggles: readToggles(store),
-      settings: currentSettings(registry),
+      settings: getSettings(),
       at: Date.now(),
     })
   }
@@ -110,7 +117,7 @@ export function register(registry: PluginRegistry): void {
 
   registry.registerRpc('voice.settingsChanged', () => {
     publishState()
-    return { ok: true, settings: currentSettings(registry) }
+    return { ok: true, settings: getSettings() }
   })
 
   registry.registerRpc('voice.turn', (params) => {
@@ -163,7 +170,7 @@ export function register(registry: PluginRegistry): void {
   })
 
   registry.registerRpc('voice.prepareSpeech', async (params) => {
-    const settings = currentSettings(registry)
+    const settings = getSettings()
     const raw = typeof params.text === 'string' ? params.text : ''
     const cleaned = speechForReply(raw)
     if (!cleaned) return { text: '' }
@@ -176,7 +183,7 @@ export function register(registry: PluginRegistry): void {
   })
 
   registry.registerRpc('voice.plugin', async (params) => {
-    const settings = currentSettings(registry)
+    const settings = getSettings()
     const action = String(params.action ?? 'status')
     let service = { ok: true, output: '' }
     if (action === 'stop' || action === 'start' || action === 'restart') {
@@ -203,7 +210,7 @@ export function register(registry: PluginRegistry): void {
 
   registry.registerRpc('voice.heartbeat', () => {
     store.set('heartbeat.at', Date.now())
-    store.set('heartbeat.version', registry.context.version)
+    store.set('heartbeat.version', version)
     return { ok: true }
   })
 
@@ -214,13 +221,13 @@ export function register(registry: PluginRegistry): void {
   }))
 
   registry.registerRpc('voice.service', async (params) => {
-    const settings = currentSettings(registry)
+    const settings = getSettings()
     if (!isLocalServiceUrl(settings.serviceUrl)) return { ok: false, output: 'service non local : action refusée' }
     return runServiceAction(String(params.action ?? 'status') as ServiceAction)
   })
 
   registry.registerRpc('voice.status', async () => {
-    const settings = currentSettings(registry)
+    const settings = getSettings()
     const health = await fetchHealth(settings.serviceUrl)
     lastHealthError = health.ok ? null : health.error ?? health.lastError ?? 'service indisponible'
     return { ...health, serviceUrl: settings.serviceUrl }
@@ -230,11 +237,11 @@ export function register(registry: PluginRegistry): void {
     const text = typeof params.text === 'string' && params.text.trim()
       ? params.text
       : 'Bonjour, la voix locale fonctionne.'
-    return { text: summarizeForSpeech(text), settings: currentSettings(registry) }
+    return { text: summarizeForSpeech(text), settings: getSettings() }
   })
 
   registry.registerRpc('voice.frame', (params, context) => {
-    const settings = currentSettings(registry)
+    const settings = getSettings()
     const sessionId = sessionIdFrom(params)
     if (!sessionId) {
       const node: DeclarativeNode = {
@@ -363,7 +370,7 @@ export function register(registry: PluginRegistry): void {
     const messageId = typeof data.messageId === 'string' ? data.messageId : ''
     const role = typeof data.role === 'string' ? data.role : ''
     if (!messageId || role !== 'assistant' || data.partial === true || !payload.sessionId) return
-    registry.context.publish(undefined, 'voice.reply.ready', { sessionId: payload.sessionId, messageId })
+    publish(undefined, 'voice.reply.ready', { sessionId: payload.sessionId, messageId })
   })
 
   registry.registerHook('session.created', (payload: PluginHookPayload) => {
@@ -371,10 +378,10 @@ export function register(registry: PluginRegistry): void {
   })
 
   void (async () => {
-    const settings = currentSettings(registry)
+    const settings = getSettings()
     const health = await fetchHealth(settings.serviceUrl)
     if (!health.ok) {
-      registry.context.notify({
+      notify({
         title: { en: 'Voice service unreachable', fr: 'Service vocal injoignable' },
         body: {
           en: `Start the local service (${settings.serviceUrl}) to enable dictation.`,

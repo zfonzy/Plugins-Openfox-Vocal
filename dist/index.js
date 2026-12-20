@@ -435,9 +435,9 @@ var SubmissionGuard = class {
 var replyBus = new ReplyBus();
 var submissions = new SubmissionGuard();
 var lastHealthError = null;
-function currentSettings(registry) {
+function currentSettings(readSettings) {
   try {
-    return normalizeSettings(registry.context.settings("global"));
+    return normalizeSettings(readSettings());
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -463,6 +463,11 @@ async function renderSpeech(serviceUrl, text, readCode) {
 function register(registry) {
   const logger = registry.context.logger;
   const store = registry.context.storage;
+  const readSettings = () => registry.context.settings("global");
+  const publish = registry.context.publish.bind(registry.context);
+  const notify = registry.context.notify.bind(registry.context);
+  const version = registry.context.version;
+  const getSettings = () => currentSettings(readSettings);
   let turn = standbyTurn();
   registry.registerSettings(settingsSchema);
   for (const asset of [
@@ -477,15 +482,15 @@ function register(registry) {
   ]) {
     registry.registerAsset(asset);
   }
-  registry.registerRpc("voice.settings", () => currentSettings(registry));
+  registry.registerRpc("voice.settings", () => getSettings());
   registry.registerRpc("voice.state", async () => {
-    const settings = currentSettings(registry);
-    return { ...readToggles(store), settings, health: await fetchHealth(settings.serviceUrl) };
+    const current = getSettings();
+    return { ...readToggles(store), settings: current, health: await fetchHealth(current.serviceUrl) };
   });
   function publishState() {
-    registry.context.publish(void 0, "voice.state", {
+    publish(void 0, "voice.state", {
       toggles: readToggles(store),
-      settings: currentSettings(registry),
+      settings: getSettings(),
       at: Date.now()
     });
   }
@@ -503,7 +508,7 @@ function register(registry) {
   });
   registry.registerRpc("voice.settingsChanged", () => {
     publishState();
-    return { ok: true, settings: currentSettings(registry) };
+    return { ok: true, settings: getSettings() };
   });
   registry.registerRpc("voice.turn", (params) => {
     const event = String(params.event ?? "");
@@ -548,7 +553,7 @@ function register(registry) {
     );
   });
   registry.registerRpc("voice.prepareSpeech", async (params) => {
-    const settings = currentSettings(registry);
+    const settings = getSettings();
     const raw = typeof params.text === "string" ? params.text : "";
     const cleaned = speechForReply(raw);
     if (!cleaned) return { text: "" };
@@ -560,7 +565,7 @@ function register(registry) {
     return { text };
   });
   registry.registerRpc("voice.plugin", async (params) => {
-    const settings = currentSettings(registry);
+    const settings = getSettings();
     const action = String(params.action ?? "status");
     let service = { ok: true, output: "" };
     if (action === "stop" || action === "start" || action === "restart") {
@@ -585,7 +590,7 @@ function register(registry) {
   });
   registry.registerRpc("voice.heartbeat", () => {
     store.set("heartbeat.at", Date.now());
-    store.set("heartbeat.version", registry.context.version);
+    store.set("heartbeat.version", version);
     return { ok: true };
   });
   registry.registerRpc("voice.lastSpoken", () => ({
@@ -594,22 +599,22 @@ function register(registry) {
     messageId: typeof store.get("lastSpoken.messageId") === "string" ? store.get("lastSpoken.messageId") : ""
   }));
   registry.registerRpc("voice.service", async (params) => {
-    const settings = currentSettings(registry);
+    const settings = getSettings();
     if (!isLocalServiceUrl(settings.serviceUrl)) return { ok: false, output: "service non local : action refus\xE9e" };
     return runServiceAction(String(params.action ?? "status"));
   });
   registry.registerRpc("voice.status", async () => {
-    const settings = currentSettings(registry);
+    const settings = getSettings();
     const health = await fetchHealth(settings.serviceUrl);
     lastHealthError = health.ok ? null : health.error ?? health.lastError ?? "service indisponible";
     return { ...health, serviceUrl: settings.serviceUrl };
   });
   registry.registerRpc("voice.preview", (params) => {
     const text = typeof params.text === "string" && params.text.trim() ? params.text : "Bonjour, la voix locale fonctionne.";
-    return { text: summarizeForSpeech(text), settings: currentSettings(registry) };
+    return { text: summarizeForSpeech(text), settings: getSettings() };
   });
   registry.registerRpc("voice.frame", (params, context) => {
-    const settings = currentSettings(registry);
+    const settings = getSettings();
     const sessionId = sessionIdFrom(params);
     if (!sessionId) {
       const node2 = {
@@ -731,16 +736,16 @@ function register(registry) {
     const messageId = typeof data.messageId === "string" ? data.messageId : "";
     const role = typeof data.role === "string" ? data.role : "";
     if (!messageId || role !== "assistant" || data.partial === true || !payload.sessionId) return;
-    registry.context.publish(void 0, "voice.reply.ready", { sessionId: payload.sessionId, messageId });
+    publish(void 0, "voice.reply.ready", { sessionId: payload.sessionId, messageId });
   });
   registry.registerHook("session.created", (payload) => {
     replyBus.clear(payload.sessionId);
   });
   void (async () => {
-    const settings = currentSettings(registry);
+    const settings = getSettings();
     const health = await fetchHealth(settings.serviceUrl);
     if (!health.ok) {
-      registry.context.notify({
+      notify({
         title: { en: "Voice service unreachable", fr: "Service vocal injoignable" },
         body: {
           en: `Start the local service (${settings.serviceUrl}) to enable dictation.`,
