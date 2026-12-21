@@ -2,9 +2,10 @@ import io
 import time
 
 import numpy as np
+import pytest
 import soundfile as sf
 
-from voice_service.engines import PARAKEET_MODEL, EngineConfig, VoiceEngines, encode_wav
+from voice_service.engines import PARAKEET_MODEL, VOXTRAL_MODEL, EngineConfig, VoiceEngines, encode_wav
 
 
 def test_default_engine_is_parakeet_only():
@@ -15,6 +16,28 @@ def test_default_engine_is_parakeet_only():
     assert described["stt"]["engine"] == "parakeet"
     assert "whisper" not in described["stt"]
     assert "cross-validate" not in str(described["stt"])
+
+
+def test_voxtral_is_an_opt_in_engine():
+    engines = VoiceEngines(EngineConfig(stt_engine="voxtral"))
+    described = engines.describe()
+    assert described["stt"]["engine"] == "voxtral"
+    assert described["stt"]["model"] == VOXTRAL_MODEL
+    assert described["stt"]["compute_type"] == "bfloat16"
+    assert described["stt"]["ready"] is False
+
+
+def test_unknown_stt_engine_is_rejected():
+    with pytest.raises(ValueError, match="STT engine"):
+        EngineConfig(stt_engine="unknown")
+
+
+def test_load_stt_dispatches_to_voxtral(monkeypatch):
+    engines = VoiceEngines(EngineConfig(stt_engine="voxtral"))
+    calls = []
+    monkeypatch.setattr(engines, "_load_voxtral", lambda: calls.append("voxtral"))
+    engines.load_stt()
+    assert calls == ["voxtral"]
 
 
 def test_transcribe_calls_parakeet_once():
@@ -76,12 +99,15 @@ def test_short_real_speech_is_kept():
     assert result["duration"] == 0.5
 
 
-def test_auto_language_is_not_rewritten_to_french():
-    engines = _engine_with_fake("Hello.")
-    speech = (0.25 * np.sin(np.linspace(0, 80, 8000))).astype(np.float32)
-    result = engines.transcribe(encode_wav(speech, 16000), language="")
-    assert result["text"] == "Hello."
-    assert result["language"] == "auto"
+@pytest.mark.parametrize("transcript", ["Би би би би би", "你好", "Zfonzi 你好"])
+def test_cyrillic_or_chinese_transcript_is_dropped_at_source(transcript):
+    engines = _engine_with_fake(transcript)
+    engines._recent.append("Bonjour.")
+    speech = (0.3 * np.sin(np.linspace(0, 40, 16000))).astype(np.float32)
+    result = engines.transcribe(encode_wav(speech, 16000), language="fr")
+    assert result["text"] == ""
+    assert result["language_probability"] == 0.0
+    assert engines._recent == ["Bonjour."]
 
 
 def test_encode_roundtrip_stays_mono_16k():

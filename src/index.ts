@@ -18,7 +18,7 @@ import {
 } from './control.js'
 import { advanceTurn, buildFrameUrl, fetchHealth, standbyTurn, type VoiceTurn, type VoiceTurnEvent } from './service.js'
 import { DEFAULT_SETTINGS, normalizeSettings, settingsSchema, type VoiceSettings } from './settings.js'
-import { prepareUserUtterance, speechForReply, summarizeForSpeech } from './spoken.js'
+import { prepareUserUtterance, speechForReply, summarizeForSpeech, textFromMessageSegments } from './spoken.js'
 import { ReplyBus } from './replies.js'
 import { SubmissionGuard } from './submissions.js'
 
@@ -73,6 +73,7 @@ export function register(registry: PluginRegistry): void {
   const notify = registry.context.notify.bind(registry.context)
   const version = registry.context.version
   let turn: VoiceTurn = standbyTurn()
+  const finalReplies = new Map<string, { messageId: string; text: string }>()
 
   registry.registerSettings(settingsSchema)
   for (const asset of [
@@ -81,6 +82,10 @@ export function register(registry: PluginRegistry): void {
     'assets/voice.css',
     'assets/runtime.js',
     'assets/voice-worklet.js',
+    'assets/rnnoise.js',
+    'assets/rnnoise-worklet.js',
+    'assets/rnnoise.wasm',
+    'assets/rnnoise_simd.wasm',
     'assets/control.html',
     'assets/control.js',
     'assets/control.css',
@@ -152,8 +157,13 @@ export function register(registry: PluginRegistry): void {
 
   registry.registerRpc('voice.stop', (params, context) => {
     const sessionId = sessionIdFrom(params, context)
+    finalReplies.delete(sessionId)
+    replyBus.clear(sessionId)
     replyBus.suppress(sessionId)
     turn = standbyTurn()
+    store.set('lastSpoken.text', '')
+    store.set('lastSpoken.at', 0)
+    store.set('lastSpoken.messageId', '')
     return { ok: true, taskCancelled: false }
   })
 
@@ -369,15 +379,48 @@ export function register(registry: PluginRegistry): void {
     return { ok: staged }
   })
 
+  function publishFinalReply(sessionId: string, messageId: string, text: string): void {
+    if (!sessionId || !messageId || !text || !readToggles(store).pluginEnabled) return
+    const staged = replyBus.stage(sessionId, messageId, text, Date.now(), true)
+    finalReplies.delete(sessionId)
+    if (!staged) return
+    replyBus.publishAll(sessionId)
+    publish(undefined, 'voice.reply.ready', { sessionId, messageId })
+  }
+
   registry.registerHook('message.created', (payload: PluginHookPayload) => {
     const data = payload.data ?? {}
     const messageId = typeof data.messageId === 'string' ? data.messageId : ''
     const role = typeof data.role === 'string' ? data.role : ''
-    if (!messageId || role !== 'assistant' || data.partial === true || !payload.sessionId) return
-    publish(undefined, 'voice.reply.ready', { sessionId: payload.sessionId, messageId })
+    const segments = Array.isArray(data.segments) ? data.segments : []
+    const text = textFromMessageSegments(segments)
+    if (!messageId || !payload.sessionId || data.partial === true || !text) return
+    if (role && role !== 'assistant') return
+    if (!readToggles(store).pluginEnabled) return
+    const hasToolCalls = segments.some((segment) => Boolean(segment) && typeof segment === 'object' &&
+      (segment as Record<string, unknown>).type === 'tool_call')
+    if (hasToolCalls) {
+      finalReplies.set(payload.sessionId, { messageId, text })
+      return
+    }
+    publishFinalReply(payload.sessionId, messageId, text)
+  })
+
+  registry.registerHook('turn.completed', (payload: PluginHookPayload) => {
+    const data = payload.data ?? {}
+    const reason = typeof data.reason === 'string' ? data.reason : ''
+    if (reason !== 'complete' || !payload.sessionId || !readToggles(store).pluginEnabled) return
+    const final = finalReplies.get(payload.sessionId)
+    if (!final) return
+    if (typeof data.messageId === 'string' && data.messageId !== final.messageId) {
+      finalReplies.delete(payload.sessionId)
+      return
+    }
+    publishFinalReply(payload.sessionId, final.messageId, final.text)
   })
 
   registry.registerHook('session.created', (payload: PluginHookPayload) => {
+    finalReplies.delete(payload.sessionId)
     replyBus.clear(payload.sessionId)
   })
 

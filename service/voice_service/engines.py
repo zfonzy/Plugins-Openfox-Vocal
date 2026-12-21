@@ -19,6 +19,13 @@ logger = logging.getLogger("openfox_voice.engines")
 SAMPLE_RATE = 24000
 STT_RATE = 16000
 PARAKEET_MODEL = "nvidia/parakeet-tdt-0.6b-v3"
+VOXTRAL_MODEL = "mistralai/Voxtral-Mini-4B-Realtime-2602"
+STT_ENGINES = {"parakeet", "voxtral"}
+_REJECTED_SCRIPT = re.compile(
+    r"[\u0400-\u052F\u1C80-\u1C8F\u2DE0-\u2DFF\uA640-\uA69F"
+    r"\u3040-\u30FF\u31F0-\u31FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF66-\uFF9D"
+    r"\U00020000-\U0002FA1F]"
+)
 
 SERVICE_ROOT = Path(__file__).resolve().parent.parent
 PIPER_MODEL = Path(os.environ.get("OPENFOX_VOICE_PIPER_MODEL", SERVICE_ROOT / "models" / "piper" / "fr_FR-siwis-medium.onnx"))
@@ -157,13 +164,24 @@ def _resample(samples: np.ndarray, source_rate: int, target_rate: int) -> np.nda
 
 @dataclass
 class EngineConfig:
+    stt_engine: str = os.environ.get("OPENFOX_VOICE_STT_ENGINE", "parakeet")
     stt_model: str = os.environ.get("OPENFOX_VOICE_STT_MODEL", PARAKEET_MODEL)
+    voxtral_model: str = os.environ.get("OPENFOX_VOICE_VOXTRAL_MODEL", VOXTRAL_MODEL)
     stt_device: str = os.environ.get("OPENFOX_VOICE_STT_DEVICE", "cuda")
     stt_compute_type: str = os.environ.get("OPENFOX_VOICE_STT_COMPUTE", "float16")
     tts_voice: str = os.environ.get("OPENFOX_VOICE_TTS_VOICE", "piper-siwis")
     tts_lang: str = os.environ.get("OPENFOX_VOICE_TTS_LANG", "fr")
     tts_device: str = os.environ.get("OPENFOX_VOICE_TTS_DEVICE", "cuda")
     default_language: str = os.environ.get("OPENFOX_VOICE_LANGUAGE", "fr")
+
+    def __post_init__(self) -> None:
+        self.stt_engine = self.stt_engine.strip().lower()
+        if self.stt_engine not in STT_ENGINES:
+            raise ValueError(f"STT engine must be one of {sorted(STT_ENGINES)}")
+
+    @property
+    def selected_stt_model(self) -> str:
+        return self.voxtral_model if self.stt_engine == "voxtral" else self.stt_model
 
 
 @dataclass
@@ -184,6 +202,7 @@ class VoiceEngines:
         self.config = config or EngineConfig()
         self.state = EngineState()
         self._stt: Any = None
+        self._stt_processor: Any = None
         self._tts: Any = None
         self._piper: Any = None
         self._pocket: Any = None
@@ -209,6 +228,9 @@ class VoiceEngines:
         with self._lock:
             if self._stt is not None:
                 return
+            if self.config.stt_engine == "voxtral":
+                self._load_voxtral()
+                return
             import torch
             import nemo.collections.asr as nemo_asr
 
@@ -226,6 +248,29 @@ class VoiceEngines:
             self.state.stt_ready = True
             self.state.timings["stt_load_s"] = round(time.perf_counter() - started, 2)
             logger.info("STT ready: %s on %s", self.config.stt_model, device)
+
+    def _load_voxtral(self) -> None:
+        import torch
+        from transformers import AutoProcessor, VoxtralRealtimeForConditionalGeneration
+
+        started = time.perf_counter()
+        device = "cuda" if self.config.stt_device == "cuda" and torch.cuda.is_available() else "cpu"
+        try:
+            self._stt_processor = AutoProcessor.from_pretrained(self.config.voxtral_model)
+            self._stt = VoxtralRealtimeForConditionalGeneration.from_pretrained(
+                self.config.voxtral_model,
+                device_map=device,
+                dtype=torch.bfloat16 if device == "cuda" else torch.float32,
+            )
+            self._stt.eval()
+        except Exception as error:
+            self.state.last_error = str(error)
+            raise RuntimeError(f"Unable to load Voxtral: {error}") from error
+        self.state.stt_model = self.config.voxtral_model
+        self.state.stt_device = device
+        self.state.stt_ready = True
+        self.state.timings["stt_load_s"] = round(time.perf_counter() - started, 2)
+        logger.info("STT ready: %s on %s", self.config.voxtral_model, device)
 
     def load_tts(self, voice: str | None = None) -> None:
         voice_id = resolve_voice(voice, self.config.tts_voice)
@@ -306,6 +351,7 @@ class VoiceEngines:
         """Drop GPU models so the process can exit on SIGTERM."""
         with self._lock:
             self._stt = None
+            self._stt_processor = None
             self._tts = None
             self._piper = None
             self._pocket = None
@@ -376,6 +422,8 @@ class VoiceEngines:
         return np.ascontiguousarray(audio, dtype=np.float32), peak
 
     def _run_stt(self, audio: np.ndarray) -> str:
+        if self.config.stt_engine == "voxtral":
+            return self._run_voxtral(audio)
         import torch
 
         with torch.inference_mode():
@@ -384,9 +432,18 @@ class VoiceEngines:
         text = item.text if hasattr(item, "text") else str(item)
         return str(text or "").strip()
 
+    def _run_voxtral(self, audio: np.ndarray) -> str:
+        import torch
+
+        inputs = self._stt_processor(audio, return_tensors="pt")
+        inputs = inputs.to(self._stt.device, dtype=self._stt.dtype)
+        with torch.inference_mode():
+            outputs = self._stt.generate(**inputs)
+        decoded = self._stt_processor.batch_decode(outputs, skip_special_tokens=True)
+        return str(decoded[0] if decoded else "").strip()
+
     def transcribe(self, data: bytes, language: str | None = None, vad: bool = True) -> dict[str, Any]:
         del vad
-        requested_language = (language or "").strip() or None
         self.load_stt()
         started = time.perf_counter()
         audio = self._decode(data)
@@ -400,7 +457,7 @@ class VoiceEngines:
             latency = time.perf_counter() - started
             return {
                 "text": "",
-                "language": requested_language or "auto",
+                "language": language or self.config.default_language,
                 "language_probability": 0.0,
                 "duration": round(duration, 2),
                 "latency_ms": int(latency * 1000),
@@ -410,14 +467,18 @@ class VoiceEngines:
         audio, peak = self._normalize(audio)
         with self._lock:
             text = self._run_stt(audio)
-            text = repair_transcript(text, " ".join(self._recent[-3:]))
+            if self.config.stt_engine == "parakeet":
+                text = repair_transcript(text, " ".join(self._recent[-3:]))
+            if _REJECTED_SCRIPT.search(text):
+                logger.info("STT transcript dropped: Cyrillic or CJK script")
+                text = ""
             if text:
                 self._recent.append(text)
                 self._recent = self._recent[-6:]
         latency = time.perf_counter() - started
         return {
             "text": text,
-            "language": requested_language or "auto",
+            "language": language or self.config.default_language,
             "language_probability": 1.0 if text else 0.0,
             "duration": round(duration, 2),
             "latency_ms": int(latency * 1000),
@@ -498,11 +559,11 @@ class VoiceEngines:
             "cuda": self.state.cuda_available,
             "gpu": self.state.gpu_name,
             "stt": {
-                "model": self.state.stt_model or self.config.stt_model,
+                "model": self.state.stt_model or self.config.selected_stt_model,
                 "device": self.state.stt_device,
-                "compute_type": self.config.stt_compute_type,
+                "compute_type": "bfloat16" if self.config.stt_engine == "voxtral" else self.config.stt_compute_type,
                 "ready": self.state.stt_ready,
-                "engine": "parakeet",
+                "engine": self.config.stt_engine,
             },
             "tts": {
                 "engine": VOICE_BY_ID[resolve_voice(self.config.tts_voice)]["engine"],

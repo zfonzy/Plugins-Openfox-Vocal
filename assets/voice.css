@@ -3,6 +3,7 @@
   --voice-bg: #f6f7f9;
   --voice-border: #e2e4e9;
   --voice-accent: #3d5afe;
+  --voice-micro: #16803c;
   --voice-danger: #d14343;
   --voice-muted: #6b6f76;
   --voice-chip: #ffffff;
@@ -14,6 +15,7 @@
     --voice-bg: #17191e;
     --voice-border: #2c3038;
     --voice-accent: #8ea2ff;
+    --voice-micro: #4ade80;
     --voice-danger: #f16b6b;
     --voice-muted: #9aa0aa;
     --voice-chip: #23262d;
@@ -45,40 +47,78 @@ body {
 .readout {
   flex: 1 1 auto;
   min-width: 0;
-  margin-left: 1cm;
-  margin-right: 1cm;
+  margin-left: 12px;
+  margin-right: 12px;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 2px;
+  gap: 3px;
 }
 
 .waveform {
   display: flex;
-  align-items: flex-end;
+  align-items: stretch;
   width: 100%;
-  height: 12px;
-  gap: 8px;
+  height: 36px;
+  gap: 14px;
+}
+
+.wave-channel {
+  flex: 1 1 0;
+  min-width: 80px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 1px;
+}
+
+.wave-label {
+  height: 9px;
+  color: var(--voice-muted);
+  font-size: 8px;
+  line-height: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.wave-channel-mic {
+  --wave-color: var(--voice-micro);
+}
+
+.wave-channel-tts {
+  --wave-color: var(--voice-danger);
+}
+
+.wave-channel-mic .wave-label,
+.wave-channel-tts .wave-label {
+  color: var(--wave-color);
 }
 
 .wave-half {
-  flex: 1 1 0;
+  width: 100%;
   min-width: 0;
-  height: 12px;
+  height: 24px;
   display: flex;
-  align-items: flex-end;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
 }
 
 .wave-half span {
-  flex: 0 0 2px;
-  width: 2px;
-  min-height: 2px;
+  flex: 0 0 3px;
+  width: 3px;
+  height: 3px;
+  min-height: 3px;
   border-radius: 99px;
-  background: var(--voice-border);
+  background: var(--wave-color);
+  opacity: 0.28;
 }
 
 .wave-half.live span {
-  background: var(--voice-accent);
+  background: var(--wave-color);
+  opacity: 1;
 }
 
 .meta {

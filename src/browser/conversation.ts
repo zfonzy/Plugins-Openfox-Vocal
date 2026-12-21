@@ -19,7 +19,6 @@ export interface DetectorOptions {
   sensitivity?: number
   minSpeechMs?: number
   preRollMs?: number
-  playbackVoiceFrames?: number
 }
 
 export type UtteranceAction = 'stop' | 'reply' | 'ignore'
@@ -57,11 +56,18 @@ export function normalizeUtterance(text: string): string {
     .trim()
 }
 
+const IGNORED_UTTERANCES = new Set([
+  'ah', 'euh', 'heu', 'hmm', 'mm', 'mm hmm', 'mhm', 'oh', 'uh', 'um',
+  'merci', 'sous titres', 'sous titrage', 'sous titrage st 501',
+])
+
 export function classifyUtterance(text: string): ClassifiedUtterance {
   const clean = text.replace(/\s+/g, ' ').trim()
   if (!clean) return { action: 'ignore', text: '' }
+  if (/[\u0400-\u04ff\u0600-\u06ff\u4e00-\u9fff]/.test(clean)) return { action: 'ignore', text: '' }
   const normalized = normalizeUtterance(clean)
   if (STOP_PHRASES.has(normalized)) return { action: 'stop', text: clean }
+  if (IGNORED_UTTERANCES.has(normalized)) return { action: 'ignore', text: '' }
   return { action: 'reply', text: clean }
 }
 
@@ -90,10 +96,8 @@ export class SpeechDetector {
   readonly sensitivity: number
   readonly minSpeechMs: number
   readonly preRollMs: number
-  readonly playbackVoiceFrames: number
   capturing = false
   private playbackActive = false
-  private playbackFrames = 0
   private noiseFloor = 0.006
   private peak = 0
   private startedAt = 0
@@ -109,12 +113,10 @@ export class SpeechDetector {
     this.sensitivity = options.sensitivity ?? 1
     this.minSpeechMs = options.minSpeechMs ?? 180
     this.preRollMs = options.preRollMs ?? 300
-    this.playbackVoiceFrames = options.playbackVoiceFrames ?? 3
   }
 
   setPlaybackActive(active: boolean): void {
     this.playbackActive = active
-    this.playbackFrames = 0
     if (active && !this.capturing) {
       this.ring = []
       this.frames = []
@@ -123,7 +125,6 @@ export class SpeechDetector {
 
   reset(): void {
     this.capturing = false
-    this.playbackFrames = 0
     this.peak = 0
     this.voicedMs = 0
     this.frames = []
@@ -147,14 +148,8 @@ export class SpeechDetector {
       this.updateNoiseFloor(level)
       const threshold = this.voiceThreshold()
       if (level <= threshold) {
-        this.playbackFrames = 0
         if (!this.playbackActive) this.pushRing(samples, at)
         return result
-      }
-
-      if (this.playbackActive) {
-        this.playbackFrames += 1
-        if (this.playbackFrames < this.playbackVoiceFrames) return result
       }
 
       this.capturing = true
@@ -166,7 +161,6 @@ export class SpeechDetector {
       this.frames.push(samples)
       this.ring = []
       this.playbackActive = false
-      this.playbackFrames = 0
       result.started = true
       result.capturing = true
       return result
@@ -199,8 +193,7 @@ export class SpeechDetector {
   }
 
   private voiceThreshold(): number {
-    const playbackBoost = this.playbackActive ? 1.35 : 1
-    return Math.max(0.008, this.noiseFloor * 2.1 * this.sensitivity * playbackBoost)
+    return Math.max(0.008, this.noiseFloor * 2.1 * this.sensitivity)
   }
 
   private updateNoiseFloor(level: number): void {

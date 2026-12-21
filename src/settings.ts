@@ -20,7 +20,7 @@ export const DEFAULT_SETTINGS: VoiceSettings = {
   assetBase: '/api/plugins/openfox-voice/assets',
   language: 'fr',
   voice: 'piper-siwis',
-  speed: 1,
+  speed: 1.1,
   readReplies: true,
   readCode: false,
   hotkey: 'ctrl+shift+space',

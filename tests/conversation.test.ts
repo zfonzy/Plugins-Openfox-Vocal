@@ -59,16 +59,23 @@ describe('SpeechDetector', () => {
     expect(detector.process(frame(0.001, 2500)).completed).toBeNull()
   })
 
+  it('interrupts playback on the first sustained voice frame without a three-frame delay', () => {
+    const detector = new SpeechDetector({ sampleRate: RATE, silenceMs: 300 })
+    detector.setPlaybackActive(true)
+    detector.process(frame(0.001, 0))
+    const started = detector.process(frame(0.09, 100))
+    expect(started.started).toBe(true)
+    expect(detector.capturing).toBe(true)
+  })
+
   it('does not include playback pre-roll in an interruption capture', () => {
     const detector = new SpeechDetector({ sampleRate: RATE, silenceMs: 200 })
     detector.setPlaybackActive(true)
     detector.process(frame(0.001, 0))
-    detector.process(frame(0.09, 100))
-    detector.process(frame(0.08, 200))
-    const started = detector.process(frame(0.07, 300))
+    const started = detector.process(frame(0.09, 100))
     expect(started.started).toBe(true)
-    detector.process(frame(0.06, 400))
-    const result = silence(detector, 500, 4)
+    detector.process(frame(0.06, 200))
+    const result = silence(detector, 300, 4)
     expect(result.completed).not.toBeNull()
     expect(result.completed!.length).toBeLessThan(FRAME * 6)
   })
@@ -108,5 +115,24 @@ describe('classifyUtterance', () => {
       text: 'Quelle heure est-il ?',
     })
     expect(classifyUtterance('   ')).toEqual({ action: 'ignore', text: '' })
+  })
+
+  it('ignores fillers and non-speech transcription artifacts', () => {
+    for (const text of ['Euh…', 'Mm-hmm.', 'Hmm.', 'Oh.', 'Ah.', 'Um', 'Uh', 'Sous-titres.', 'Merci.']) {
+      expect(classifyUtterance(text)).toEqual({ action: 'ignore', text: '' })
+    }
+  })
+
+  it('keeps real commands and questions made of short words', () => {
+    expect(classifyUtterance('Stop.')).toEqual({ action: 'stop', text: 'Stop.' })
+    expect(classifyUtterance('Oui.')).toEqual({ action: 'reply', text: 'Oui.' })
+    expect(classifyUtterance('Non.')).toEqual({ action: 'reply', text: 'Non.' })
+    expect(classifyUtterance('Vas-y.')).toEqual({ action: 'reply', text: 'Vas-y.' })
+  })
+
+  it('ignores unsupported scripts instead of sending accidental foreign text', () => {
+    expect(classifyUtterance('Ну, стоп, стоп.')).toEqual({ action: 'ignore', text: '' })
+    expect(classifyUtterance('Уан и Чи.')).toEqual({ action: 'ignore', text: '' })
+    expect(classifyUtterance('Bonjour OpenFox.')).toEqual({ action: 'reply', text: 'Bonjour OpenFox.' })
   })
 })

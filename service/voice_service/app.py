@@ -131,6 +131,7 @@ async def speech_to_text(
         raise HTTPException(status_code=400, detail="empty audio payload")
     try:
         result = engines.transcribe(data, language=language, vad=vad)
+        logger.info("stt: %d chars | %s", len(result.get("text", "")), result.get("text", "")[:160].replace("\n", " "))
     except Exception as error:
         logger.exception("Transcription failed")
         raise HTTPException(status_code=503, detail=f"transcription failed: {error}") from error

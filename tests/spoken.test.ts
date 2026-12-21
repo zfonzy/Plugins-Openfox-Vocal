@@ -4,6 +4,7 @@ import {
   extractSpokenSummary,
   normalizeSpokenTimes,
   prepareUserUtterance,
+  textFromMessageSegments,
   speechForReply,
   stopSynthesis,
   splitSentences,
@@ -12,6 +13,19 @@ import {
 } from '../src/spoken.js'
 
 describe('spoken text preparation', () => {
+  it('extracts only visible text segments from a completed assistant message', () => {
+    expect(textFromMessageSegments([
+      { type: 'thinking', content: 'Raisonnement interne.' },
+      { type: 'text', content: 'Première partie.' },
+      { type: 'tool_call', toolCallId: 'tool-1' },
+      { type: 'text', content: 'Deuxième partie.' },
+      { type: 'text', content: 42 },
+      null,
+    ])).toBe('Première partie.\nDeuxième partie.')
+    expect(textFromMessageSegments(undefined)).toBe('')
+    expect(textFromMessageSegments([{ type: 'thinking', content: 'Interne.' }])).toBe('')
+  })
+
   it('extracts and removes invisible summaries', () => {
     const content = 'Texte.\n<!-- say: Résumé. -->'
     expect(extractSpokenSummary(content)).toBe('Résumé.')
@@ -26,7 +40,7 @@ describe('spoken text preparation', () => {
     expect(splitSentences('   ')).toEqual([])
   })
 
-  it('reads the complete answer instead of only its tail', () => {
+  it('limits the oral summary to four lines and prefers an explicit summary', () => {
     const content = [
       'Première ligne.',
       'Deuxième ligne.',
@@ -34,9 +48,9 @@ describe('spoken text preparation', () => {
       'Quatrième ligne.',
       'Cinquième ligne.',
     ].join('\n')
-    const spoken = speechForReply(content)
-    expect(spoken).toContain('Première ligne.')
-    expect(spoken).toContain('Cinquième ligne.')
+    expect(speechForReply(content).split('\n')).toHaveLength(4)
+    expect(speechForReply(content)).not.toContain('Cinquième ligne.')
+    expect(speechForReply('Détails techniques.\n<!-- say: Résumé court.\nDeuxième ligne. -->')).toBe('Résumé court.\nDeuxième ligne.')
   })
 
   it('removes thought sections and interface chrome', () => {
@@ -54,13 +68,12 @@ describe('spoken text preparation', () => {
     expect(spoken).not.toContain('system prompt')
   })
 
-  it('preserves Markdown structure and code for the service renderer', () => {
+  it('does not read Markdown code blocks in the oral summary', () => {
     const markdown = '# Titre\n\n- un\n- deux\n\n```ts\nconst secret = 1\n```\n\n[lien](https://example.com)'
     const spoken = speechForReply(markdown)
-    expect(spoken).toContain('# Titre')
-    expect(spoken).toContain('- un')
-    expect(spoken).toContain('```ts\nconst secret = 1\n```')
-    expect(spoken).toContain('[lien](https://example.com)')
+    expect(spoken).not.toContain('```')
+    expect(spoken).not.toContain('const secret')
+    expect(spoken.split('\n').length).toBeLessThanOrEqual(4)
   })
 
   it('normalizes user whitespace and spoken times', () => {

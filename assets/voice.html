@@ -20,9 +20,15 @@
       <div class="readout">
         <div class="status" id="status">Prêt</div>
         <div class="transcript" id="transcript" hidden></div>
-        <div id="waveform" class="waveform" aria-hidden="true">
-          <div id="wave-mic" class="wave-half"></div>
-          <div id="wave-tts" class="wave-half"></div>
+        <div id="waveform" class="waveform">
+          <div class="wave-channel wave-channel-mic">
+            <span class="wave-label">Micro</span>
+            <div id="wave-mic" class="wave-half" role="img" aria-label="Niveau de reconnaissance vocale"></div>
+          </div>
+          <div class="wave-channel wave-channel-tts">
+            <span class="wave-label">Voix</span>
+            <div id="wave-tts" class="wave-half" role="img" aria-label="Niveau de synthèse vocale"></div>
+          </div>
         </div>
         <div class="meta">
           <span id="mic-lock" class="lock" hidden>Micro coupé</span>

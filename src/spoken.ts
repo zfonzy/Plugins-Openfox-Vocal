@@ -1,3 +1,17 @@
+export function textFromMessageSegments(segments: unknown): string {
+  if (!Array.isArray(segments)) return ''
+  return segments
+    .filter((segment): segment is { type: 'text'; content: string } =>
+      Boolean(segment) && typeof segment === 'object' &&
+      (segment as Record<string, unknown>).type === 'text' &&
+      typeof (segment as Record<string, unknown>).content === 'string',
+    )
+    .map((segment) => segment.content.trim())
+    .filter(Boolean)
+    .join('\n')
+    .trim()
+}
+
 const HTML_COMMENT_SUMMARY = /<!--\s*say\s*:\s*([\s\S]*?)-->/i
 const TAG_SUMMARY = /<say>([\s\S]*?)<\/say>/i
 
@@ -5,7 +19,7 @@ export function extractSpokenSummary(content: string): string | null {
   if (!content) return null
   const match = HTML_COMMENT_SUMMARY.exec(content) ?? TAG_SUMMARY.exec(content)
   if (!match) return null
-  const summary = match[1].replace(/\s+/g, ' ').trim()
+  const summary = match[1].replace(/[ \t]+/g, ' ').trim()
   return summary.length > 0 ? summary : null
 }
 
@@ -116,12 +130,17 @@ export function normalizeSpokenTimes(text: string): string {
 }
 
 export function speechForReply(content: string): string {
-  const cleaned = stripSpokenSummary(stripThought(content))
+  const explicit = extractSpokenSummary(content)
+  if (explicit) return explicit.split('\n').slice(0, 4).join('\n').trim()
+  const cleaned = stripSpokenSummary(stripThought(content)).replace(/```[\s\S]*?```/g, '')
   return cleaned
     .split('\n')
-    .filter((line) => !/^(builder|plan|build)\b/i.test(line.trim()))
+    .map((line) => line.trim())
+    .filter((line) => line && !/^(builder|plan|build)\b/i.test(line))
     .filter((line) => !/builder\s*[·.•-]?\s*rappel/i.test(line))
     .filter((line) => !/system\s*prompt/i.test(line))
+    .filter((line) => !line.startsWith('```') && !/^\s*[-*+]\s+`/.test(line))
+    .slice(0, 4)
     .join('\n')
     .trim()
 }

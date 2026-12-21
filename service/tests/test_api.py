@@ -74,6 +74,13 @@ def test_stt_returns_text_and_latency(client):
     assert payload["latency_ms"] == 420
 
 
+def test_stt_logs_transcribed_text(client, caplog):
+    with caplog.at_level("INFO", logger="openfox_voice.app"):
+        response = client.post("/stt", files={"audio": ("sample.wav", b"audio", "audio/wav")})
+    assert response.status_code == 200
+    assert "stt: 16 chars | bonjour le monde" in caplog.text
+
+
 def test_stt_rejects_empty_payload(client):
     response = client.post("/stt", files={"audio": ("sample.wav", b"", "audio/wav")})
     assert response.status_code == 400

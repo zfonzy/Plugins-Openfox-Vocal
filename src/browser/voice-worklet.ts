@@ -17,7 +17,7 @@ interface ReferenceMessage extends ReferenceAudio {
 
 class VoiceCaptureProcessor extends AudioWorkletProcessor {
   declare readonly port: MessagePort
-  private buffer = new Float32Array(Math.max(128, Math.round(sampleRate / 10)))
+  private buffer = new Float32Array(Math.max(128, Math.round(sampleRate / 50)))
   private offset = 0
   private frameStart = 0
   private enabled = true
@@ -42,10 +42,6 @@ class VoiceCaptureProcessor extends AudioWorkletProcessor {
   }
 
   process(inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
-    const output = outputs[0]
-    if (output) {
-      for (const channel of output) channel.fill(0)
-    }
     const input = inputs[0]?.[0]
     if (!this.enabled || !input) return true
     for (let index = 0; index < input.length; index += 1) {

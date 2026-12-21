@@ -1,0 +1,9 @@
+RNNoise bundled components
+
+- JavaScript wrapper: @sapphi-red/web-noise-suppressor, MIT License.
+  See RNNOISE-LICENSE.txt and https://github.com/sapphi-red/web-noise-suppressor
+- WebAssembly wrapper: @shiguredo/rnnoise-wasm 2022.2.0, Apache License 2.0.
+  Copyright 2021-2025 Takeru Ohta and Shiguredo Inc.
+  See RNNOISE-UPSTREAM-LICENSE.txt and https://github.com/shiguredo/rnnoise-wasm
+- Underlying RNNoise library: xiph/rnnoise, BSD 3-Clause License.
+  See RNNOISE-XIPH-LICENSE.txt and https://github.com/xiph/rnnoise
