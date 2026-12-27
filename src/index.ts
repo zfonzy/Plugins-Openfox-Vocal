@@ -66,9 +66,6 @@ async function renderSpeech(serviceUrl: string, text: string, readCode: boolean)
 export function register(registry: PluginRegistry): void {
   const logger = registry.context.logger
   const store = registry.context.storage
-  const initialSettings = currentSettings(() => registry.context.settings('global') as Record<string, unknown>)
-  let cachedSettings = initialSettings
-  const getSettings = (): VoiceSettings => cachedSettings
   const publish = registry.context.publish.bind(registry.context)
   const notify = registry.context.notify.bind(registry.context)
   const version = registry.context.version
@@ -76,16 +73,15 @@ export function register(registry: PluginRegistry): void {
   const finalReplies = new Map<string, { messageId: string; text: string }>()
 
   registry.registerSettings(settingsSchema)
+  const initialSettings = currentSettings(() => registry.context.settings('global') as Record<string, unknown>)
+  let cachedSettings = initialSettings
+  const getSettings = (): VoiceSettings => cachedSettings
   for (const asset of [
     'assets/voice.html',
     'assets/voice.js',
     'assets/voice.css',
     'assets/runtime.js',
     'assets/voice-worklet.js',
-    'assets/rnnoise.js',
-    'assets/rnnoise-worklet.js',
-    'assets/rnnoise.wasm',
-    'assets/rnnoise_simd.wasm',
     'assets/control.html',
     'assets/control.js',
     'assets/control.css',
@@ -148,6 +144,7 @@ export function register(registry: PluginRegistry): void {
     const toggles = readToggles(store)
     if (!recognitionOpen(toggles)) return { ok: false, error: toggles.pluginEnabled ? 'micro' : 'arrêté', text: phrase }
     if (!sessionId) return { ok: false, error: 'session', text: phrase }
+    finalReplies.delete(sessionId)
     return submissions.run(`${sessionId}:${utteranceId}`, async () => {
       turn = advanceTurn(turn, 'capture')
       logger.info('Voice transcript accepted for authenticated browser delivery', { sessionId, utteranceId, chars: phrase.length })
@@ -158,12 +155,8 @@ export function register(registry: PluginRegistry): void {
   registry.registerRpc('voice.stop', (params, context) => {
     const sessionId = sessionIdFrom(params, context)
     finalReplies.delete(sessionId)
-    replyBus.clear(sessionId)
     replyBus.suppress(sessionId)
     turn = standbyTurn()
-    store.set('lastSpoken.text', '')
-    store.set('lastSpoken.at', 0)
-    store.set('lastSpoken.messageId', '')
     return { ok: true, taskCancelled: false }
   })
 
@@ -202,6 +195,7 @@ export function register(registry: PluginRegistry): void {
     let service = { ok: true, output: '' }
     if (action === 'stop' || action === 'start' || action === 'restart') {
       setPluginRunning(store, action !== 'stop')
+      finalReplies.clear()
       replyBus.clear()
       submissions.clear()
       store.set('lastSpoken.text', '')
@@ -287,7 +281,7 @@ export function register(registry: PluginRegistry): void {
         conversation: toggles.pluginEnabled,
         pluginEnabled: toggles.pluginEnabled,
       }),
-      height: 68,
+      height: 84,
       width: '100%',
     }
     return { content: node }
@@ -381,11 +375,24 @@ export function register(registry: PluginRegistry): void {
 
   function publishFinalReply(sessionId: string, messageId: string, text: string): void {
     if (!sessionId || !messageId || !text || !readToggles(store).pluginEnabled) return
-    const staged = replyBus.stage(sessionId, messageId, text, Date.now(), true)
+    const staged = replyBus.stage(sessionId, messageId, text)
     finalReplies.delete(sessionId)
     if (!staged) return
     replyBus.publishAll(sessionId)
     publish(undefined, 'voice.reply.ready', { sessionId, messageId })
+  }
+
+  function publishCompletedReply(payload: PluginHookPayload, expectedReason: string): void {
+    const data = payload.data ?? {}
+    const reason = typeof data.reason === 'string' ? data.reason : ''
+    if (reason !== expectedReason || !payload.sessionId || !readToggles(store).pluginEnabled) return
+    const final = finalReplies.get(payload.sessionId)
+    if (!final) return
+    if (typeof data.messageId === 'string' && data.messageId !== final.messageId) {
+      finalReplies.delete(payload.sessionId)
+      return
+    }
+    publishFinalReply(payload.sessionId, final.messageId, final.text)
   }
 
   registry.registerHook('message.created', (payload: PluginHookPayload) => {
@@ -407,16 +414,11 @@ export function register(registry: PluginRegistry): void {
   })
 
   registry.registerHook('turn.completed', (payload: PluginHookPayload) => {
-    const data = payload.data ?? {}
-    const reason = typeof data.reason === 'string' ? data.reason : ''
-    if (reason !== 'complete' || !payload.sessionId || !readToggles(store).pluginEnabled) return
-    const final = finalReplies.get(payload.sessionId)
-    if (!final) return
-    if (typeof data.messageId === 'string' && data.messageId !== final.messageId) {
-      finalReplies.delete(payload.sessionId)
-      return
-    }
-    publishFinalReply(payload.sessionId, final.messageId, final.text)
+    publishCompletedReply(payload, 'complete')
+  })
+
+  registry.registerHook('workflow.step.completed', (payload: PluginHookPayload) => {
+    publishCompletedReply(payload, 'step_done')
   })
 
   registry.registerHook('session.created', (payload: PluginHookPayload) => {

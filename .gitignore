@@ -13,5 +13,3 @@ dist/
 assets/runtime.js
 assets/voice-worklet.js
 docs/*.png
-docs/diagnostics/*.wav
-docs/diagnostics/*.json

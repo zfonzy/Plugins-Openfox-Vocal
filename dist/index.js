@@ -141,14 +141,14 @@ var DEFAULT_SETTINGS = {
   assetBase: "/api/plugins/openfox-voice/assets",
   language: "fr",
   voice: "piper-siwis",
-  speed: 1.1,
+  speed: 1,
   readReplies: true,
   readCode: false,
   hotkey: "ctrl+shift+space",
   inputDevice: "",
   sensitivity: 1,
-  silenceMs: 700,
-  maxSeconds: 30
+  silenceMs: 450,
+  maxSeconds: 90
 };
 var clamp = (value, min, max) => Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : min;
 function normalizeBaseUrl(raw) {
@@ -170,6 +170,7 @@ function normalizeAssetBase(raw) {
 }
 function normalizeSettings(raw) {
   const values = raw ?? {};
+  const requestedMaxSeconds = Number(values.maxSeconds ?? DEFAULT_SETTINGS.maxSeconds);
   return {
     serviceUrl: normalizeBaseUrl(values.serviceUrl),
     assetBase: normalizeAssetBase(values.assetBase),
@@ -181,8 +182,8 @@ function normalizeSettings(raw) {
     hotkey: typeof values.hotkey === "string" && values.hotkey.trim() ? values.hotkey.trim() : DEFAULT_SETTINGS.hotkey,
     inputDevice: typeof values.inputDevice === "string" ? values.inputDevice.trim() : "",
     sensitivity: clamp(Number(values.sensitivity ?? DEFAULT_SETTINGS.sensitivity), 0.5, 3),
-    silenceMs: clamp(Number(values.silenceMs ?? DEFAULT_SETTINGS.silenceMs), 300, 3e3),
-    maxSeconds: clamp(Number(values.maxSeconds ?? DEFAULT_SETTINGS.maxSeconds), 5, 300)
+    silenceMs: clamp(Number(values.silenceMs ?? DEFAULT_SETTINGS.silenceMs), 300, 450),
+    maxSeconds: clamp(requestedMaxSeconds === 30 ? DEFAULT_SETTINGS.maxSeconds : requestedMaxSeconds, 5, 300)
   };
 }
 var settingsSchema = {
@@ -338,14 +339,14 @@ var ReplyBus = class {
   notBefore = /* @__PURE__ */ new Map();
   queue = [];
   cursor = 0;
-  stage(sessionId, messageId, text, at = Date.now(), replace = false) {
+  stage(sessionId, messageId, text, at = Date.now()) {
     const key = `${sessionId}:${messageId}`;
     if (!sessionId || !messageId || !text.trim() || this.seen.has(key)) return false;
     if (at < (this.notBefore.get(sessionId) ?? 0)) return false;
     if (this.suppressed.has(sessionId)) return false;
     this.seen.add(key);
     this.rememberSeen(key);
-    const pending = replace ? [] : this.pending.get(sessionId) ?? [];
+    const pending = this.pending.get(sessionId) ?? [];
     pending.push({ messageId, text: text.trim(), at });
     this.pending.set(sessionId, pending);
     return true;
@@ -400,7 +401,6 @@ var ReplyBus = class {
       this.suppressed.delete(sessionId);
       this.notBefore.delete(sessionId);
       this.queue = this.queue.filter((reply) => reply.sessionId !== sessionId);
-      this.cursor = this.queue.reduce((max, reply) => Math.max(max, reply.id), 0);
       return;
     }
     this.pending.clear();
@@ -472,25 +472,21 @@ async function renderSpeech(serviceUrl, text, readCode) {
 function register(registry) {
   const logger = registry.context.logger;
   const store = registry.context.storage;
-  const initialSettings = currentSettings(() => registry.context.settings("global"));
-  let cachedSettings = initialSettings;
-  const getSettings = () => cachedSettings;
   const publish = registry.context.publish.bind(registry.context);
   const notify = registry.context.notify.bind(registry.context);
   const version = registry.context.version;
   let turn = standbyTurn();
   const finalReplies = /* @__PURE__ */ new Map();
   registry.registerSettings(settingsSchema);
+  const initialSettings = currentSettings(() => registry.context.settings("global"));
+  let cachedSettings = initialSettings;
+  const getSettings = () => cachedSettings;
   for (const asset of [
     "assets/voice.html",
     "assets/voice.js",
     "assets/voice.css",
     "assets/runtime.js",
     "assets/voice-worklet.js",
-    "assets/rnnoise.js",
-    "assets/rnnoise-worklet.js",
-    "assets/rnnoise.wasm",
-    "assets/rnnoise_simd.wasm",
     "assets/control.html",
     "assets/control.js",
     "assets/control.css"
@@ -544,6 +540,7 @@ function register(registry) {
     const toggles = readToggles(store);
     if (!recognitionOpen(toggles)) return { ok: false, error: toggles.pluginEnabled ? "micro" : "arr\xEAt\xE9", text: phrase };
     if (!sessionId) return { ok: false, error: "session", text: phrase };
+    finalReplies.delete(sessionId);
     return submissions.run(`${sessionId}:${utteranceId}`, async () => {
       turn = advanceTurn(turn, "capture");
       logger.info("Voice transcript accepted for authenticated browser delivery", { sessionId, utteranceId, chars: phrase.length });
@@ -553,12 +550,8 @@ function register(registry) {
   registry.registerRpc("voice.stop", (params, context) => {
     const sessionId = sessionIdFrom(params, context);
     finalReplies.delete(sessionId);
-    replyBus.clear(sessionId);
     replyBus.suppress(sessionId);
     turn = standbyTurn();
-    store.set("lastSpoken.text", "");
-    store.set("lastSpoken.at", 0);
-    store.set("lastSpoken.messageId", "");
     return { ok: true, taskCancelled: false };
   });
   registry.registerRpc("voice.resumeReplies", (params, context) => {
@@ -593,6 +586,7 @@ function register(registry) {
     let service = { ok: true, output: "" };
     if (action === "stop" || action === "start" || action === "restart") {
       setPluginRunning(store, action !== "stop");
+      finalReplies.clear();
       replyBus.clear();
       submissions.clear();
       store.set("lastSpoken.text", "");
@@ -669,7 +663,7 @@ function register(registry) {
         conversation: toggles.pluginEnabled,
         pluginEnabled: toggles.pluginEnabled
       }),
-      height: 68,
+      height: 84,
       width: "100%"
     };
     return { content: node };
@@ -756,11 +750,23 @@ function register(registry) {
   });
   function publishFinalReply(sessionId, messageId, text) {
     if (!sessionId || !messageId || !text || !readToggles(store).pluginEnabled) return;
-    const staged = replyBus.stage(sessionId, messageId, text, Date.now(), true);
+    const staged = replyBus.stage(sessionId, messageId, text);
     finalReplies.delete(sessionId);
     if (!staged) return;
     replyBus.publishAll(sessionId);
     publish(void 0, "voice.reply.ready", { sessionId, messageId });
+  }
+  function publishCompletedReply(payload, expectedReason) {
+    const data = payload.data ?? {};
+    const reason = typeof data.reason === "string" ? data.reason : "";
+    if (reason !== expectedReason || !payload.sessionId || !readToggles(store).pluginEnabled) return;
+    const final = finalReplies.get(payload.sessionId);
+    if (!final) return;
+    if (typeof data.messageId === "string" && data.messageId !== final.messageId) {
+      finalReplies.delete(payload.sessionId);
+      return;
+    }
+    publishFinalReply(payload.sessionId, final.messageId, final.text);
   }
   registry.registerHook("message.created", (payload) => {
     const data = payload.data ?? {};
@@ -779,16 +785,10 @@ function register(registry) {
     publishFinalReply(payload.sessionId, messageId, text);
   });
   registry.registerHook("turn.completed", (payload) => {
-    const data = payload.data ?? {};
-    const reason = typeof data.reason === "string" ? data.reason : "";
-    if (reason !== "complete" || !payload.sessionId || !readToggles(store).pluginEnabled) return;
-    const final = finalReplies.get(payload.sessionId);
-    if (!final) return;
-    if (typeof data.messageId === "string" && data.messageId !== final.messageId) {
-      finalReplies.delete(payload.sessionId);
-      return;
-    }
-    publishFinalReply(payload.sessionId, final.messageId, final.text);
+    publishCompletedReply(payload, "complete");
+  });
+  registry.registerHook("workflow.step.completed", (payload) => {
+    publishCompletedReply(payload, "step_done");
   });
   registry.registerHook("session.created", (payload) => {
     finalReplies.delete(payload.sessionId);

@@ -20,14 +20,14 @@ export const DEFAULT_SETTINGS: VoiceSettings = {
   assetBase: '/api/plugins/openfox-voice/assets',
   language: 'fr',
   voice: 'piper-siwis',
-  speed: 1.1,
+  speed: 1,
   readReplies: true,
   readCode: false,
   hotkey: 'ctrl+shift+space',
   inputDevice: '',
   sensitivity: 1,
-  silenceMs: 700,
-  maxSeconds: 30,
+  silenceMs: 450,
+  maxSeconds: 90,
 }
 
 const clamp = (value: number, min: number, max: number): number =>
@@ -54,6 +54,7 @@ function normalizeAssetBase(raw: unknown): string {
 
 export function normalizeSettings(raw: Record<string, unknown> | undefined): VoiceSettings {
   const values = raw ?? {}
+  const requestedMaxSeconds = Number(values.maxSeconds ?? DEFAULT_SETTINGS.maxSeconds)
   return {
     serviceUrl: normalizeBaseUrl(values.serviceUrl),
     assetBase: normalizeAssetBase(values.assetBase),
@@ -65,8 +66,8 @@ export function normalizeSettings(raw: Record<string, unknown> | undefined): Voi
     hotkey: typeof values.hotkey === 'string' && values.hotkey.trim() ? values.hotkey.trim() : DEFAULT_SETTINGS.hotkey,
     inputDevice: typeof values.inputDevice === 'string' ? values.inputDevice.trim() : '',
     sensitivity: clamp(Number(values.sensitivity ?? DEFAULT_SETTINGS.sensitivity), 0.5, 3),
-    silenceMs: clamp(Number(values.silenceMs ?? DEFAULT_SETTINGS.silenceMs), 300, 3000),
-    maxSeconds: clamp(Number(values.maxSeconds ?? DEFAULT_SETTINGS.maxSeconds), 5, 300),
+    silenceMs: clamp(Number(values.silenceMs ?? DEFAULT_SETTINGS.silenceMs), 300, 450),
+    maxSeconds: clamp(requestedMaxSeconds === 30 ? DEFAULT_SETTINGS.maxSeconds : requestedMaxSeconds, 5, 300),
   }
 }
 

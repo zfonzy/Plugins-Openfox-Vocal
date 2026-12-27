@@ -49,9 +49,10 @@ body {
   min-width: 0;
   margin-left: 12px;
   margin-right: 12px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
+  display: grid;
+  grid-template-rows: 16px 36px 16px;
+  align-content: center;
+  align-items: center;
   gap: 3px;
 }
 
@@ -60,6 +61,7 @@ body {
   align-items: stretch;
   width: 100%;
   height: 36px;
+  min-height: 36px;
   gap: 14px;
 }
 
@@ -126,6 +128,7 @@ body {
   align-items: center;
   gap: 8px;
   min-width: 0;
+  height: 16px;
 }
 
 .voice-select {
@@ -264,7 +267,7 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 20px;
+  height: 16px;
   padding: 0 8px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--voice-muted) 16%, transparent);
@@ -288,8 +291,10 @@ body {
 
 .status {
   min-width: 0;
+  height: 16px;
   color: var(--voice-fg);
   font-size: 13px;
+  line-height: 16px;
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
