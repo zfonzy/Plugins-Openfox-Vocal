@@ -58,7 +58,6 @@ export class SpeechQueue<T, P = unknown> {
   }
 
   enqueueMany(texts: T[]): void {
-    if (this.running) this.cancel('replace')
     for (const text of texts) {
       this.entries.push({ text, controller: new AbortController(), failed: false })
     }

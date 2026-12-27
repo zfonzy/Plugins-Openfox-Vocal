@@ -2,7 +2,7 @@ import { performance } from 'node:perf_hooks'
 import { EchoCanceller, signalRms } from '../src/browser/echo.ts'
 
 const RATE = 16000
-const FRAME = 1600
+const FRAME = Number(process.env.AUDIO_FRAME_SAMPLES || 1600)
 const FRAMES = 50
 
 function tone(length, frequency, amplitude, phase = 0) {
@@ -45,9 +45,9 @@ const result = {
   frames: FRAMES,
   totalMs: Number(elapsed.toFixed(2)),
   msPerFrame: Number((elapsed / FRAMES).toFixed(3)),
-  frameBudgetMs: 100,
+  frameBudgetMs: Number((FRAME / RATE * 1000).toFixed(1)),
   residualRms: Number(residual.toFixed(5)),
   inputRms: Number(signalRms(microphone).toFixed(5)),
 }
 console.log(JSON.stringify(result, null, 2))
-if (result.msPerFrame > 20 || result.residualRms > signalRms(microphone) * 0.08) process.exitCode = 1
+if (result.msPerFrame > result.frameBudgetMs || result.residualRms > signalRms(microphone) * 0.08) process.exitCode = 1

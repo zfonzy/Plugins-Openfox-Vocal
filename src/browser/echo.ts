@@ -50,6 +50,15 @@ export function echoDominated(frame: Pick<EchoFrame, 'correlation' | 'residualRa
   return frame.referenceActive && frame.correlation >= 0.55 && frame.residualRatio <= 0.5
 }
 
+export function isUserAudioFrame(
+  frame: Pick<EchoFrame, 'correlation' | 'residualRatio' | 'referenceActive' | 'rms' | 'rawRms'>,
+  speaking: boolean,
+): boolean {
+  if (!speaking || !frame.referenceActive) return true
+  if (!echoDominated(frame)) return true
+  return frame.rms > frame.rawRms * 0.55
+}
+
 export class EchoCanceller {
   private reference: StoredReference | null = null
   private estimatedLag = 0

@@ -5,14 +5,16 @@ Wants=graphical-session.target
 
 [Service]
 Type=simple
-WorkingDirectory=__WORKDIR__
-Environment=OPENFOX_VOICE_HOST=127.0.0.1
+WorkingDirectory=/home/user-nitro/Documents/plugin-openfox-vocal/service
 Environment=OPENFOX_VOICE_PORT=8791
+Environment=OPENFOX_VOICE_STT_ENGINE=voxtral
+Environment=OPENFOX_VOICE_VOXTRAL_MODEL=mistralai/Voxtral-Mini-4B-Realtime-2602
+Environment=OPENFOX_VOICE_WAKE_WORD=
 Environment=PYTHONUNBUFFERED=1
-ExecStart=__WORKDIR__/.venv/bin/python -m uvicorn voice_service.app:app --host 127.0.0.1 --port 8791
+ExecStart=/home/user-nitro/Documents/plugin-openfox-vocal/service/run.sh
 Restart=on-failure
 RestartSec=3
-TimeoutStopSec=10
+TimeoutStopSec=15
 
 [Install]
 WantedBy=default.target

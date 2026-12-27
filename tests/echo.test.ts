@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { EchoCanceller, echoDominated, signalRms } from '../src/browser/echo.js'
+import { EchoCanceller, echoDominated, isUserAudioFrame, signalRms } from '../src/browser/echo.js'
 
 const RATE = 16000
 const FRAME = 1600
@@ -94,5 +94,25 @@ describe('EchoCanceller', () => {
     expect(canceller.process(tone(FRAME, 145, 0.1), 0.2, RATE).referenceActive).toBe(true)
     canceller.clearReference('new')
     expect(canceller.process(tone(FRAME, 145, 0.1), 0.2, RATE).referenceActive).toBe(false)
+  })
+})
+
+describe('isUserAudioFrame', () => {
+  const echo = { referenceActive: true, correlation: 0.95, residualRatio: 0.2, rms: 0.05, rawRms: 0.1 }
+
+  it('accepts microphone audio when no synthesis is playing', () => {
+    expect(isUserAudioFrame({ ...echo, referenceActive: false }, false)).toBe(true)
+  })
+
+  it('rejects an echo-dominated frame during synthesis', () => {
+    expect(isUserAudioFrame(echo, true)).toBe(false)
+  })
+
+  it('accepts a stronger residual from the user during synthesis', () => {
+    expect(isUserAudioFrame({ ...echo, rms: 0.08 }, true)).toBe(true)
+  })
+
+  it('accepts a frame that is not echo-dominated', () => {
+    expect(isUserAudioFrame({ ...echo, correlation: 0.2 }, true)).toBe(true)
   })
 })

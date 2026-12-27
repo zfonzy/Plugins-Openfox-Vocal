@@ -58,6 +58,31 @@ export function splitSentences(text: string, maxLength = 220): string[] {
   return sentences
 }
 
+export function splitParagraphs(text: string, maxLength = 600): string[] {
+  const blocks = text
+    .split(/\n\s*\n/)
+    .map((block) => block.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+  const paragraphs: string[] = []
+  for (const block of blocks) {
+    if (block.length <= maxLength) {
+      paragraphs.push(block)
+      continue
+    }
+    let current = ''
+    for (const sentence of splitSentences(block, maxLength)) {
+      if (current && current.length + sentence.length + 1 > maxLength) {
+        paragraphs.push(current)
+        current = sentence
+      } else {
+        current = current ? `${current} ${sentence}` : sentence
+      }
+    }
+    if (current) paragraphs.push(current)
+  }
+  return paragraphs
+}
+
 const THINK_BLOCK = /<(think|thought|redacted_thinking|reasoning)>[\s\S]*?<\/\1>/gi
 const THOUGHT_SECTION = /(?:^|\n)#{0,6}\s*(pens[ée]e|thought|reasoning)\b[^\n]*\n[\s\S]*?(?=\n#{1,6}\s|$)/gi
 const FINAL_HEADING = /(?:^|\n)#{1,6}\s*(réponse finale|réponse|answer|final)\b/i
@@ -129,20 +154,19 @@ export function normalizeSpokenTimes(text: string): string {
   )
 }
 
-export function speechForReply(content: string): string {
+export function speechForReply(content: string, maxLines = 0): string {
+  const limited = (lines: string[]): string[] => maxLines > 0 ? lines.slice(0, maxLines) : lines
   const explicit = extractSpokenSummary(content)
-  if (explicit) return explicit.split('\n').slice(0, 4).join('\n').trim()
+  if (explicit) return limited(explicit.split('\n')).join('\n').trim()
   const cleaned = stripSpokenSummary(stripThought(content)).replace(/```[\s\S]*?```/g, '')
-  return cleaned
+  const lines = cleaned
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line && !/^(builder|plan|build)\b/i.test(line))
     .filter((line) => !/builder\s*[·.•-]?\s*rappel/i.test(line))
     .filter((line) => !/system\s*prompt/i.test(line))
     .filter((line) => !line.startsWith('```') && !/^\s*[-*+]\s+`/.test(line))
-    .slice(0, 4)
-    .join('\n')
-    .trim()
+  return limited(lines).join('\n').trim()
 }
 
 export function summarizeForSpeech(content: string, maxLength = 320): string {

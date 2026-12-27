@@ -1,9 +1,10 @@
-export { classifyUtterance, normalizeUtterance, SpeechDetector } from './conversation.js'
+export { classifyUtterance, isNewUserTurn, normalizeUtterance, SpeechDetector } from './conversation.js'
 export { SpeechQueue } from './playback.js'
-export { EchoCanceller, echoDominated, signalRms } from './echo.js'
+export { EchoCanceller, echoDominated, isUserAudioFrame, signalRms } from './echo.js'
+export { shouldAcceptUserOnset, shouldRejectEchoUtterance } from './capture-gate.js'
 export { sttRequestUrl } from './stt.js'
 export { audioForStt, encodeWav, STT_SAMPLE_RATE } from './audio.js'
-export { splitSentences, normalizeSpokenTimes, speechForReply } from '../spoken.js'
+export { splitSentences, splitParagraphs, normalizeSpokenTimes, speechForReply } from '../spoken.js'
 export type {
   AudioFrame,
   ClassifiedUtterance,

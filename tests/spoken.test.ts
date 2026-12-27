@@ -8,6 +8,7 @@ import {
   speechForReply,
   stopSynthesis,
   splitSentences,
+  splitParagraphs,
   stripSpokenSummary,
   summarizeForSpeech,
 } from '../src/spoken.js'
@@ -40,7 +41,20 @@ describe('spoken text preparation', () => {
     expect(splitSentences('   ')).toEqual([])
   })
 
-  it('limits the oral summary to four lines and prefers an explicit summary', () => {
+  it('groups sentence lines into one paragraph and splits only long text', () => {
+    const lines = ['Un.', 'Deux.', 'Trois.', 'Quatre.', 'Cinq.', 'Six.'].join('\n')
+    expect(splitParagraphs(lines)).toEqual(['Un. Deux. Trois. Quatre. Cinq. Six.'])
+    expect(splitParagraphs('Premier paragraphe.\n\nDeuxième paragraphe.')).toEqual([
+      'Premier paragraphe.',
+      'Deuxième paragraphe.',
+    ])
+    const parts = splitParagraphs(`${'mot '.repeat(200)}fin.`, 60)
+    expect(parts.length).toBeGreaterThan(1)
+    expect(parts.join(' ')).toContain('fin.')
+    parts.forEach((part) => expect(part.length).toBeLessThanOrEqual(60))
+  })
+
+  it('preserves the full oral reply by default and supports an optional line limit', () => {
     const content = [
       'Première ligne.',
       'Deuxième ligne.',
@@ -48,9 +62,13 @@ describe('spoken text preparation', () => {
       'Quatrième ligne.',
       'Cinquième ligne.',
     ].join('\n')
-    expect(speechForReply(content).split('\n')).toHaveLength(4)
-    expect(speechForReply(content)).not.toContain('Cinquième ligne.')
+    expect(speechForReply(content).split('\n')).toHaveLength(5)
+    expect(speechForReply(content)).toContain('Cinquième ligne.')
+    expect(speechForReply(content, 2).split('\n')).toHaveLength(2)
     expect(speechForReply('Détails techniques.\n<!-- say: Résumé court.\nDeuxième ligne. -->')).toBe('Résumé court.\nDeuxième ligne.')
+    const explicit = '<!-- say: Un.\nDeux.\nTrois.\nQuatre.\nCinq. -->'
+    expect(speechForReply(explicit).split('\n')).toHaveLength(5)
+    expect(speechForReply(explicit, 2).split('\n')).toHaveLength(2)
   })
 
   it('removes thought sections and interface chrome', () => {
@@ -69,11 +87,12 @@ describe('spoken text preparation', () => {
   })
 
   it('does not read Markdown code blocks in the oral summary', () => {
-    const markdown = '# Titre\n\n- un\n- deux\n\n```ts\nconst secret = 1\n```\n\n[lien](https://example.com)'
+    const markdown = '# Titre\n\n- un\n- deux\n- trois\n- quatre\n- cinq\n- six\n\n```ts\nconst secret = 1\n```\n\n[lien](https://example.com)'
     const spoken = speechForReply(markdown)
     expect(spoken).not.toContain('```')
     expect(spoken).not.toContain('const secret')
-    expect(spoken.split('\n').length).toBeLessThanOrEqual(4)
+    expect(spoken).toContain('- six')
+    expect(spoken).toContain('[lien](https://example.com)')
   })
 
   it('normalizes user whitespace and spoken times', () => {

@@ -142,9 +142,10 @@ cd service
 .venv/bin/python -m pytest -q
 ```
 
-`test:browser` exécute les assets réellement servis : submit sans blocage, panneau en origine opaque,
-rafale de réponses et synchronisation des réglages. Définir `PLAYWRIGHT_CHROMIUM_EXECUTABLE` si
-Chromium n’est pas disponible dans le cache standard.
+`test:browser` exécute les assets réellement servis sous Firefox : lecture audio, références de
+réponses, panneau en origine opaque, rafale et synchronisation des réglages. Installer le build de
+test avec `npx playwright install firefox` ; `PLAYWRIGHT_FIREFOX_EXECUTABLE` permet de le remplacer.
+Votre profil Firefox personnel n’est ni utilisé ni modifié.
 
 Les tests couvrent le détecteur de parole, l'annulation d'écho à plusieurs fréquences, le préchargement,
 les événements obsolètes, les rafales de réponses, la déduplication des envois, le Markdown transmis à

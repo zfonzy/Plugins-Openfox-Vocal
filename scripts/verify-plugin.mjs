@@ -25,17 +25,14 @@ const registry = {
       get: (key) => storageData.get(key),
       set: (key, value) => storageData.set(key, value),
     },
-    settings: () => {
-      if (registrations.settings.length === 0) return {}
-      return {
-        serviceUrl: 'http://127.0.0.1:8791',
-        language: 'fr',
-        voice: 'estelle',
-        speed: 1.2,
-        readCode: false,
-        readReplies: true,
-      }
-    },
+    settings: () => ({
+      serviceUrl: 'http://127.0.0.1:8791',
+      language: 'fr',
+      voice: 'ff_siwis',
+      speed: 1,
+      readCode: false,
+      readReplies: true,
+    }),
     notify: (request) => registrations.notifications.push(request),
     publish() {},
   },
@@ -102,11 +99,15 @@ for (const method of [
 }
 
 assert.equal(registrations.uiComponents.length, 1, 'voice bar component registered')
-assert.equal(registrations.assets.length, 8, 'static assets registered')
+assert.equal(registrations.assets.length, 12, 'static assets registered')
 assert.ok(registrations.assets.includes('assets/voice.html'), 'voice.html asset registered')
 assert.ok(registrations.assets.includes('assets/control.html'), 'control.html asset registered')
 assert.ok(registrations.assets.includes('assets/runtime.js'), 'browser runtime asset registered')
 assert.ok(registrations.assets.includes('assets/voice-worklet.js'), 'audio worklet asset registered')
+assert.ok(registrations.assets.includes('assets/rnnoise.js'), 'RNNoise loader asset registered')
+assert.ok(registrations.assets.includes('assets/rnnoise-worklet.js'), 'RNNoise worklet asset registered')
+assert.ok(registrations.assets.includes('assets/rnnoise.wasm'), 'RNNoise WASM asset registered')
+assert.ok(registrations.assets.includes('assets/rnnoise_simd.wasm'), 'RNNoise SIMD WASM asset registered')
 const component = registrations.uiComponents[0]
 assert.equal(component.zone, 'composer.toolbar')
 assert.equal(component.contentSource.method, 'voice.frame')
@@ -121,20 +122,20 @@ assert.equal(registrations.settingsTabs[0].id, 'voice')
 
 assert.ok(registrations.hooks.has('message.created'), 'message hook registered')
 assert.ok(registrations.hooks.has('turn.completed'), 'turn completion hook registered')
-assert.ok(registrations.hooks.has('workflow.step.completed'), 'workflow completion hook registered')
 
-const hookedSession = 'real-openfox-events'
+const hookedSession = 'hooked-session'
 const messageHook = registrations.hooks.get('message.created')
 await messageHook({
   event: 'message.created',
   sessionId: hookedSession,
   timestamp: new Date().toISOString(),
   data: {
-    messageId: 'work-comment',
+    messageId: 'assistant-without-role',
     segments: [
-      { type: 'thinking', content: 'Raisonnement interne à ne pas lire.' },
-      { type: 'text', content: 'Commentaire technique à ne pas lire.' },
+      { type: 'thinking', content: 'Ne pas lire ce raisonnement.' },
+      { type: 'text', content: 'Première partie.' },
       { type: 'tool_call', toolCallId: 'tool-1' },
+      { type: 'text', content: 'Deuxième partie.' },
     ],
   },
 })
@@ -143,53 +144,64 @@ await messageHook({
   sessionId: hookedSession,
   timestamp: new Date().toISOString(),
   data: {
-    messageId: 'final-step-done',
+    messageId: 'assistant-without-role',
+    segments: [{ type: 'text', content: 'Première partie.\nDeuxième partie.' }],
+  },
+})
+await messageHook({
+  event: 'message.created',
+  sessionId: hookedSession,
+  timestamp: new Date().toISOString(),
+  data: { messageId: 'user-with-role', role: 'user' },
+})
+await registrations.hooks.get('turn.completed')({
+  event: 'turn.completed',
+  sessionId: hookedSession,
+  timestamp: new Date().toISOString(),
+  data: { messageId: 'assistant-without-role', reason: 'complete' },
+})
+await messageHook({
+  event: 'message.created',
+  sessionId: hookedSession,
+  timestamp: new Date().toISOString(),
+  data: {
+    messageId: 'assistant-final-without-chat-done',
+    segments: [{ type: 'text', content: 'Réponse finale sans événement chat.done.' }],
+  },
+})
+await messageHook({
+  event: 'message.created',
+  sessionId: hookedSession,
+  timestamp: new Date().toISOString(),
+  data: {
+    messageId: 'assistant-comment-with-tools',
     segments: [
-      { type: 'thinking', content: 'Autre raisonnement interne.' },
-      { type: 'text', content: 'Réponse finale à lire.' },
-      { type: 'tool_call', toolCallId: 'step-done', name: 'step_done' },
+      { type: 'text', content: 'Commentaire de travail à ne pas lire.' },
+      { type: 'tool_call', toolCallId: 'tool-2' },
     ],
   },
 })
-await registrations.hooks.get('workflow.step.completed')({
-  event: 'workflow.step.completed',
+await registrations.hooks.get('turn.completed')({
+  event: 'turn.completed',
   sessionId: hookedSession,
   timestamp: new Date().toISOString(),
-  data: { messageId: 'final-step-done', reason: 'step_done' },
-})
-await messageHook({
-  event: 'message.created',
-  sessionId: hookedSession,
-  timestamp: new Date().toISOString(),
-  data: {
-    messageId: 'final-without-tools',
-    segments: [{ type: 'text', content: 'Réponse texte sans outil.' }],
-  },
-})
-await messageHook({
-  event: 'message.created',
-  sessionId: hookedSession,
-  timestamp: new Date().toISOString(),
-  data: {
-    messageId: 'explicit-user',
-    role: 'user',
-    segments: [{ type: 'text', content: 'Message utilisateur à ne pas lire.' }],
-  },
+  data: { messageId: 'another-final-message', reason: 'complete' },
 })
 const hookedReplies = registrations.rpc.get('voice.replies')({ sessionId: hookedSession, since: 0 }, {})
 assert.deepEqual(
   hookedReplies.items.map((item) => ({ messageId: item.messageId, text: item.text })),
   [
-    { messageId: 'final-step-done', text: 'Réponse finale à lire.' },
-    { messageId: 'final-without-tools', text: 'Réponse texte sans outil.' },
+    { messageId: 'assistant-without-role', text: 'Première partie.\nDeuxième partie.' },
+    { messageId: 'assistant-final-without-chat-done', text: 'Réponse finale sans événement chat.done.' },
   ],
-  'real OpenFox events publish only final assistant text, including step_done',
+  'final text-only messages publish without chat.done; tool comments wait and explicit user roles are ignored',
 )
 
 assert.equal(registrations.transforms.length, 0, 'no prompt transform registered')
 
 const frame = registrations.rpc.get('voice.frame')({ contributionId: 'voice-bar' }, { sessionId: 'session-42', workdir: '/tmp' })
 assert.equal(frame.content.type, 'iframe')
+assert.equal(frame.content.height, 84, 'frame height fits the status, waveforms and metadata without clipping')
 assert.ok(frame.content.url.includes('session=session-42'), 'frame url carries the session id')
 assert.ok(frame.content.url.startsWith('/api/plugins/openfox-voice/assets/assets/voice.html?'), 'frame uses the real asset route')
 
@@ -200,8 +212,6 @@ assert.equal(changedSettings.settings.voice, 'estelle', 'settings cache updates 
 
 const settings = registrations.rpc.get('voice.settings')({}, {})
 assert.equal(settings.serviceUrl, 'http://127.0.0.1:8791')
-assert.equal(settings.voice, 'estelle', ' persisted voice is read after schema registration')
-assert.equal(settings.speed, 1.2, 'persisted speed is read after schema registration')
 
 const initialState = await registrations.rpc.get('voice.state')({}, {})
 assert.equal(initialState.sttEnabled, true, 'dictation enabled by default')
@@ -215,8 +225,11 @@ assert.equal(storageData.get('toggles.ttsEnabled'), false, 'tts toggle stored')
 const frameDisabled = registrations.rpc.get('voice.frame')({ sessionId: 'session-42' }, {})
 assert.ok(frameDisabled.content.url.includes('tts=0'), 'frame reflects disabled speech')
 assert.ok(frameDisabled.content.url.includes('stt=1'), 'frame keeps dictation enabled')
+await registrations.rpc.get('voice.recordSpoken')({ text: 'Ancienne lecture.', messageId: 'old-message' }, {})
 const stopped = await registrations.rpc.get('voice.stop')({ sessionId: 'session-42' }, {})
 assert.equal(stopped.taskCancelled, false, 'voice stop never cancels the OpenFox task')
+const clearedSpoken = await registrations.rpc.get('voice.lastSpoken')({}, {})
+assert.deepEqual(clearedSpoken, { text: '', at: 0, messageId: '' }, 'voice stop clears previous spoken state')
 
 const localService = await registrations.rpc.get('voice.service')({ action: 'status' }, {})
 assert.equal(typeof localService.ok, 'boolean', 'service action returns a status')

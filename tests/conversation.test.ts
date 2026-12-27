@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { classifyUtterance, SpeechDetector } from '../src/browser/conversation.js'
+import { classifyUtterance, isNewUserTurn, SpeechDetector } from '../src/browser/conversation.js'
 
 const RATE = 16000
 const FRAME = 1600
@@ -59,16 +59,23 @@ describe('SpeechDetector', () => {
     expect(detector.process(frame(0.001, 2500)).completed).toBeNull()
   })
 
+  it('interrupts playback on the first sustained voice frame without a three-frame delay', () => {
+    const detector = new SpeechDetector({ sampleRate: RATE, silenceMs: 300 })
+    detector.setPlaybackActive(true)
+    detector.process(frame(0.001, 0))
+    const started = detector.process(frame(0.09, 100))
+    expect(started.started).toBe(true)
+    expect(detector.capturing).toBe(true)
+  })
+
   it('does not include playback pre-roll in an interruption capture', () => {
     const detector = new SpeechDetector({ sampleRate: RATE, silenceMs: 200 })
     detector.setPlaybackActive(true)
     detector.process(frame(0.001, 0))
-    detector.process(frame(0.09, 100))
-    detector.process(frame(0.08, 200))
-    const started = detector.process(frame(0.07, 300))
+    const started = detector.process(frame(0.09, 100))
     expect(started.started).toBe(true)
-    detector.process(frame(0.06, 400))
-    const result = silence(detector, 500, 4)
+    detector.process(frame(0.06, 200))
+    const result = silence(detector, 300, 4)
     expect(result.completed).not.toBeNull()
     expect(result.completed!.length).toBeLessThan(FRAME * 6)
   })
@@ -102,17 +109,39 @@ describe('classifyUtterance', () => {
     expect(classifyUtterance('Tais-toi !')).toEqual({ action: 'stop', text: 'Tais-toi !' })
   })
 
-  it('ignores Cyrillic and Chinese scripts before display or submission', () => {
-    for (const text of ['Би би би', '你好', 'Zfonzi 你好']) {
-      expect(classifyUtterance(text)).toEqual({ action: 'ignore', text: '' })
-    }
-  })
-
   it('maps every other non-empty phrase to a new request', () => {
     expect(classifyUtterance('Quelle heure est-il ?')).toEqual({
       action: 'reply',
       text: 'Quelle heure est-il ?',
     })
     expect(classifyUtterance('   ')).toEqual({ action: 'ignore', text: '' })
+  })
+
+  it('ignores fillers and non-speech transcription artifacts', () => {
+    for (const text of ['Euh…', 'Mm-hmm.', 'Hmm.', 'Oh.', 'Ah.', 'Um', 'Uh', 'Sous-titres.', 'Merci.']) {
+      expect(classifyUtterance(text)).toEqual({ action: 'ignore', text: '' })
+    }
+  })
+
+  it('keeps real commands and questions made of short words', () => {
+    expect(classifyUtterance('Stop.')).toEqual({ action: 'stop', text: 'Stop.' })
+    expect(classifyUtterance('Oui.')).toEqual({ action: 'reply', text: 'Oui.' })
+    expect(classifyUtterance('Non.')).toEqual({ action: 'reply', text: 'Non.' })
+    expect(classifyUtterance('Vas-y.')).toEqual({ action: 'reply', text: 'Vas-y.' })
+  })
+
+  it('ignores unsupported scripts instead of sending accidental foreign text', () => {
+    expect(classifyUtterance('Ну, стоп, стоп.')).toEqual({ action: 'ignore', text: '' })
+    expect(classifyUtterance('Уан и Чи.')).toEqual({ action: 'ignore', text: '' })
+    expect(classifyUtterance('Bonjour OpenFox.')).toEqual({ action: 'reply', text: 'Bonjour OpenFox.' })
+  })
+})
+
+describe('isNewUserTurn', () => {
+  it('unlocks synthesis only for a new user message after a spoken reply', () => {
+    expect(isNewUserTurn(true, 'u1', 'u2')).toBe(true)
+    expect(isNewUserTurn(true, 'u1', 'u1')).toBe(false)
+    expect(isNewUserTurn(false, 'u1', 'u2')).toBe(false)
+    expect(isNewUserTurn(true, '', 'u2')).toBe(false)
   })
 })

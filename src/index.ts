@@ -82,6 +82,10 @@ export function register(registry: PluginRegistry): void {
     'assets/voice.css',
     'assets/runtime.js',
     'assets/voice-worklet.js',
+    'assets/rnnoise.js',
+    'assets/rnnoise-worklet.js',
+    'assets/rnnoise.wasm',
+    'assets/rnnoise_simd.wasm',
     'assets/control.html',
     'assets/control.js',
     'assets/control.css',
@@ -155,8 +159,12 @@ export function register(registry: PluginRegistry): void {
   registry.registerRpc('voice.stop', (params, context) => {
     const sessionId = sessionIdFrom(params, context)
     finalReplies.delete(sessionId)
+    replyBus.clear(sessionId)
     replyBus.suppress(sessionId)
     turn = standbyTurn()
+    store.set('lastSpoken.text', '')
+    store.set('lastSpoken.at', 0)
+    store.set('lastSpoken.messageId', '')
     return { ok: true, taskCancelled: false }
   })
 
@@ -375,7 +383,7 @@ export function register(registry: PluginRegistry): void {
 
   function publishFinalReply(sessionId: string, messageId: string, text: string): void {
     if (!sessionId || !messageId || !text || !readToggles(store).pluginEnabled) return
-    const staged = replyBus.stage(sessionId, messageId, text)
+    const staged = replyBus.stage(sessionId, messageId, text, Date.now(), true)
     finalReplies.delete(sessionId)
     if (!staged) return
     replyBus.publishAll(sessionId)

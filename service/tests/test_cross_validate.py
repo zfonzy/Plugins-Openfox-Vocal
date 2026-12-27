@@ -8,14 +8,15 @@ import soundfile as sf
 from voice_service.engines import PARAKEET_MODEL, VOXTRAL_MODEL, EngineConfig, VoiceEngines, encode_wav
 
 
-def test_default_engine_is_parakeet_only():
+def test_default_engine_is_voxtral_only():
     config = EngineConfig()
-    assert config.stt_model == PARAKEET_MODEL
+    assert config.stt_engine == "voxtral"
+    assert config.selected_stt_model == VOXTRAL_MODEL
     engines = VoiceEngines(config)
     described = engines.describe()
-    assert described["stt"]["engine"] == "parakeet"
-    assert "whisper" not in described["stt"]
-    assert "cross-validate" not in str(described["stt"])
+    assert described["stt"]["engine"] == "voxtral"
+    assert described["stt"]["model"] == VOXTRAL_MODEL
+    assert "parakeet" not in str(described["stt"]).lower()
 
 
 def test_voxtral_is_an_opt_in_engine():

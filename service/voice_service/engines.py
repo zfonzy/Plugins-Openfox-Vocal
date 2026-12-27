@@ -14,13 +14,23 @@ from typing import Any
 
 import numpy as np
 
+from .pocket import generate_pocket_audio
+from .longform import merge_transcripts, split_audio
+
+OFFLINE_MODELS = os.environ.get("OPENFOX_VOICE_ALLOW_DOWNLOADS") != "1"
+if OFFLINE_MODELS:
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["TRANSFORMERS_OFFLINE"] = "1"
+    os.environ["HF_DATASETS_OFFLINE"] = "1"
+
 logger = logging.getLogger("openfox_voice.engines")
 
 SAMPLE_RATE = 24000
 STT_RATE = 16000
+MAX_STT_SECONDS = 300.0
 PARAKEET_MODEL = "nvidia/parakeet-tdt-0.6b-v3"
 VOXTRAL_MODEL = "mistralai/Voxtral-Mini-4B-Realtime-2602"
-STT_ENGINES = {"parakeet", "voxtral"}
+STT_ENGINES = {"voxtral"}
 _REJECTED_SCRIPT = re.compile(
     r"[\u0400-\u052F\u1C80-\u1C8F\u2DE0-\u2DFF\uA640-\uA69F"
     r"\u3040-\u30FF\u31F0-\u31FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF66-\uFF9D"
@@ -30,6 +40,17 @@ _REJECTED_SCRIPT = re.compile(
 SERVICE_ROOT = Path(__file__).resolve().parent.parent
 PIPER_MODEL = Path(os.environ.get("OPENFOX_VOICE_PIPER_MODEL", SERVICE_ROOT / "models" / "piper" / "fr_FR-siwis-medium.onnx"))
 CANORA_REPO = "empiriolabsai/canora-french"
+
+
+class AudioTooLongError(ValueError):
+    pass
+
+
+def _local_hf_download(repo_id: str, filename: str) -> str:
+    from huggingface_hub import hf_hub_download
+
+    return hf_hub_download(repo_id, filename, local_files_only=OFFLINE_MODELS)
+
 
 FRENCH_VOICES = [
     {"id": "piper-siwis", "label": "Piper Siwis (français, féminin)", "lang": "fr", "engine": "piper", "gender": "female"},
@@ -164,7 +185,7 @@ def _resample(samples: np.ndarray, source_rate: int, target_rate: int) -> np.nda
 
 @dataclass
 class EngineConfig:
-    stt_engine: str = os.environ.get("OPENFOX_VOICE_STT_ENGINE", "parakeet")
+    stt_engine: str = os.environ.get("OPENFOX_VOICE_STT_ENGINE", "voxtral")
     stt_model: str = os.environ.get("OPENFOX_VOICE_STT_MODEL", PARAKEET_MODEL)
     voxtral_model: str = os.environ.get("OPENFOX_VOICE_VOXTRAL_MODEL", VOXTRAL_MODEL)
     stt_device: str = os.environ.get("OPENFOX_VOICE_STT_DEVICE", "cuda")
@@ -228,26 +249,7 @@ class VoiceEngines:
         with self._lock:
             if self._stt is not None:
                 return
-            if self.config.stt_engine == "voxtral":
-                self._load_voxtral()
-                return
-            import torch
-            import nemo.collections.asr as nemo_asr
-
-            started = time.perf_counter()
-            try:
-                model = nemo_asr.models.ASRModel.from_pretrained(model_name=self.config.stt_model)
-                model.eval()
-                device = "cuda" if self.config.stt_device == "cuda" and torch.cuda.is_available() else "cpu"
-                self._stt = model.to(device)
-            except Exception as error:
-                self.state.last_error = str(error)
-                raise RuntimeError(f"Unable to load Parakeet: {error}") from error
-            self.state.stt_model = self.config.stt_model
-            self.state.stt_device = device
-            self.state.stt_ready = True
-            self.state.timings["stt_load_s"] = round(time.perf_counter() - started, 2)
-            logger.info("STT ready: %s on %s", self.config.stt_model, device)
+            self._load_voxtral()
 
     def _load_voxtral(self) -> None:
         import torch
@@ -256,11 +258,16 @@ class VoiceEngines:
         started = time.perf_counter()
         device = "cuda" if self.config.stt_device == "cuda" and torch.cuda.is_available() else "cpu"
         try:
-            self._stt_processor = AutoProcessor.from_pretrained(self.config.voxtral_model)
+            self._stt_processor = AutoProcessor.from_pretrained(
+                self.config.voxtral_model,
+                local_files_only=OFFLINE_MODELS,
+            )
             self._stt = VoxtralRealtimeForConditionalGeneration.from_pretrained(
                 self.config.voxtral_model,
                 device_map=device,
                 dtype=torch.bfloat16 if device == "cuda" else torch.float32,
+                local_files_only=OFFLINE_MODELS,
+                use_kernels=False,
             )
             self._stt.eval()
         except Exception as error:
@@ -327,10 +334,9 @@ class VoiceEngines:
         if self._canora is not None:
             return
         import torch
-        from huggingface_hub import hf_hub_download
         from kokoro import KModel
 
-        g2p_path = Path(hf_hub_download(CANORA_REPO, "g2p_fr.py"))
+        g2p_path = Path(_local_hf_download(CANORA_REPO, "g2p_fr.py"))
         spec = importlib.util.spec_from_file_location("canora_g2p_fr", g2p_path)
         if spec is None or spec.loader is None:
             raise RuntimeError("Unable to load Canora French G2P")
@@ -339,8 +345,8 @@ class VoiceEngines:
         self._canora_g2p = module.FrenchG2P()
         model = KModel(
             repo_id=CANORA_REPO,
-            config=hf_hub_download(CANORA_REPO, "config.json"),
-            model=hf_hub_download(CANORA_REPO, "canora-french.pth"),
+            config=_local_hf_download(CANORA_REPO, "config.json"),
+            model=_local_hf_download(CANORA_REPO, "canora-french.pth"),
         ).eval()
         if self.config.tts_device == "cuda" and torch.cuda.is_available():
             model = model.cuda()
@@ -422,23 +428,27 @@ class VoiceEngines:
         return np.ascontiguousarray(audio, dtype=np.float32), peak
 
     def _run_stt(self, audio: np.ndarray) -> str:
-        if self.config.stt_engine == "voxtral":
-            return self._run_voxtral(audio)
-        import torch
-
-        with torch.inference_mode():
-            outputs = self._stt.transcribe([audio], batch_size=1, verbose=False)
-        item = outputs[0]
-        text = item.text if hasattr(item, "text") else str(item)
-        return str(text or "").strip()
+        return self._run_voxtral(audio)
 
     def _run_voxtral(self, audio: np.ndarray) -> str:
+        chunks = split_audio(audio, STT_RATE, max_seconds=30.0, overlap_seconds=0.5)
+        if len(chunks) == 1:
+            return self._run_voxtral_chunk(chunks[0])
+        texts = []
+        for index, chunk in enumerate(chunks, 1):
+            logger.info("STT segment %d/%d", index, len(chunks))
+            texts.append(self._run_voxtral_chunk(chunk))
+        return merge_transcripts(texts)
+
+    def _run_voxtral_chunk(self, audio: np.ndarray) -> str:
         import torch
 
         inputs = self._stt_processor(audio, return_tensors="pt")
         inputs = inputs.to(self._stt.device, dtype=self._stt.dtype)
+        seconds = float(audio.size) / float(STT_RATE)
+        max_new_tokens = max(64, min(8192, int(seconds * 32) + 64))
         with torch.inference_mode():
-            outputs = self._stt.generate(**inputs)
+            outputs = self._stt.generate(**inputs, max_new_tokens=max_new_tokens)
         decoded = self._stt_processor.batch_decode(outputs, skip_special_tokens=True)
         return str(decoded[0] if decoded else "").strip()
 
@@ -450,6 +460,8 @@ class VoiceEngines:
         if audio.size == 0:
             raise RuntimeError("empty audio")
         duration = float(audio.size) / float(STT_RATE)
+        if duration > MAX_STT_SECONDS:
+            raise AudioTooLongError(f"audio duration exceeds {int(MAX_STT_SECONDS)} seconds")
         raw_peak = float(np.max(np.abs(audio))) if audio.size else 0.0
         residual_floor = max(MIN_SPEECH_RMS, 0.006)
         residual_rms = float(np.sqrt(np.mean(np.square(audio)))) if audio.size else 0.0
@@ -467,8 +479,6 @@ class VoiceEngines:
         audio, peak = self._normalize(audio)
         with self._lock:
             text = self._run_stt(audio)
-            if self.config.stt_engine == "parakeet":
-                text = repair_transcript(text, " ".join(self._recent[-3:]))
             if _REJECTED_SCRIPT.search(text):
                 logger.info("STT transcript dropped: Cyrillic or CJK script")
                 text = ""
@@ -520,18 +530,16 @@ class VoiceEngines:
         if state is None:
             state = self._pocket.get_state_for_audio_prompt(voice_id)
             self._pocket_states[voice_id] = state
-        audio = self._pocket.generate_audio(state, text)
-        samples = audio.detach().float().cpu().numpy().reshape(-1)
+        samples = generate_pocket_audio(self._pocket, state, text)
         source_rate = int(getattr(self._pocket, "sample_rate", SAMPLE_RATE))
         return _resample(samples, source_rate, SAMPLE_RATE)
 
     def _synthesize_canora(self, text: str, voice_id: str, speed: float) -> np.ndarray:
         import torch
-        from huggingface_hub import hf_hub_download
 
         voice = self._canora_voices.get(voice_id)
         if voice is None:
-            voice_path = hf_hub_download(CANORA_REPO, f"voices/{voice_id}.pt")
+            voice_path = _local_hf_download(CANORA_REPO, f"voices/{voice_id}.pt")
             voice = torch.load(voice_path, map_location="cpu", weights_only=True)
             self._canora_voices[voice_id] = voice
         device = next(self._canora.parameters()).device
@@ -582,6 +590,12 @@ class VoiceEngines:
 def encode_wav(samples: np.ndarray, sample_rate: int = SAMPLE_RATE) -> bytes:
     import soundfile as sf
 
+    output = np.asarray(samples, dtype=np.float32).reshape(-1).copy()
+    fade = min(output.size // 2, int(sample_rate * 0.008))
+    if fade > 0:
+        ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
+        output[:fade] *= ramp
+        output[-fade:] *= ramp[::-1]
     buffer = io.BytesIO()
-    sf.write(buffer, samples, sample_rate, format="WAV", subtype="PCM_16")
+    sf.write(buffer, output, sample_rate, format="WAV", subtype="PCM_16")
     return buffer.getvalue()

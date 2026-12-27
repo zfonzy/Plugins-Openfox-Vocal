@@ -16,6 +16,15 @@ describe('ReplyBus', () => {
     expect(bus.drain('s1', first!.id).items).toHaveLength(0)
   })
 
+  it('keeps reply order when several final messages arrive together', () => {
+    const bus = new ReplyBus()
+    bus.stage('s1', 'm1', 'Première.', 1000)
+    bus.stage('s1', 'm2', 'Deuxième.', 1001)
+    bus.stage('s1', 'm3', 'Troisième.', 1002)
+    bus.publishAll('s1')
+    expect(bus.drain('s1', 0).items.map((item) => item.messageId)).toEqual(['m1', 'm2', 'm3'])
+  })
+
   it('queues bursts instead of overwriting pending replies', () => {
     const bus = new ReplyBus()
     bus.stage('s1', 'm1', 'Première.')
@@ -64,6 +73,23 @@ describe('ReplyBus', () => {
     bus.stage('s1', 'm3', 'Nouvelle question.')
     bus.publish('s1')
     expect(bus.drain('s1', 0).items.map((item) => item.messageId)).toEqual(['m3'])
+  })
+
+  it('clears pending and published replies on stop without reusing their cursor', () => {
+    const bus = new ReplyBus()
+    bus.stage('s1', 'm1', 'Ancienne réponse.')
+    bus.stage('s1', 'm2', 'Réponse en attente.')
+    bus.publishAll('s1')
+    bus.clear('s1')
+    bus.suppress('s1')
+    expect(bus.drain('s1', 0).items).toEqual([])
+    expect(bus.drain('s1', 0).cursor).toBe(0)
+    bus.resume('s1')
+    bus.stage('s1', 'm3', 'Nouvelle réponse.')
+    bus.publishAll('s1')
+    const drained = bus.drain('s1', 0)
+    expect(drained.items.map((item) => item.messageId)).toEqual(['m3'])
+    expect(drained.items[0].id).toBe(1)
   })
 })
 

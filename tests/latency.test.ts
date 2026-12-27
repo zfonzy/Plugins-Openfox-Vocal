@@ -19,10 +19,13 @@ describe('low latency voice pipeline', () => {
     expect(voice).toContain('lookahead: 3')
   })
 
-  it('allows 90 seconds of recording, including for the former default', () => {
-    expect(DEFAULT_SETTINGS.maxSeconds).toBe(90)
-    expect(normalizeSettings({}).maxSeconds).toBe(90)
-    expect(normalizeSettings({ maxSeconds: 30 }).maxSeconds).toBe(90)
-    expect(voice).toContain("params.get('maxseconds') || '90'")
+  it('allows 300 seconds of recording, including former defaults', () => {
+    expect(DEFAULT_SETTINGS.maxSeconds).toBe(300)
+    expect(normalizeSettings({}).maxSeconds).toBe(300)
+    expect(normalizeSettings({ maxSeconds: 30 }).maxSeconds).toBe(300)
+    expect(normalizeSettings({ maxSeconds: 90 }).maxSeconds).toBe(300)
+    expect(normalizeSettings({ maxSeconds: 120 }).maxSeconds).toBe(300)
+    expect(normalizeSettings({ maxSeconds: 200 }).maxSeconds).toBe(300)
+    expect(voice).toContain("params.get('maxseconds') || '300'")
   })
 })

@@ -141,14 +141,14 @@ var DEFAULT_SETTINGS = {
   assetBase: "/api/plugins/openfox-voice/assets",
   language: "fr",
   voice: "piper-siwis",
-  speed: 1,
+  speed: 1.1,
   readReplies: true,
   readCode: false,
   hotkey: "ctrl+shift+space",
   inputDevice: "",
   sensitivity: 1,
   silenceMs: 450,
-  maxSeconds: 90
+  maxSeconds: 300
 };
 var clamp = (value, min, max) => Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : min;
 function normalizeBaseUrl(raw) {
@@ -183,7 +183,7 @@ function normalizeSettings(raw) {
     inputDevice: typeof values.inputDevice === "string" ? values.inputDevice.trim() : "",
     sensitivity: clamp(Number(values.sensitivity ?? DEFAULT_SETTINGS.sensitivity), 0.5, 3),
     silenceMs: clamp(Number(values.silenceMs ?? DEFAULT_SETTINGS.silenceMs), 300, 450),
-    maxSeconds: clamp(requestedMaxSeconds === 30 ? DEFAULT_SETTINGS.maxSeconds : requestedMaxSeconds, 5, 300)
+    maxSeconds: clamp([30, 90, 120, 200].includes(requestedMaxSeconds) ? DEFAULT_SETTINGS.maxSeconds : requestedMaxSeconds, 5, 300)
   };
 }
 var settingsSchema = {
@@ -314,11 +314,13 @@ function stripThought(content) {
 function prepareUserUtterance(text) {
   return text.replace(/\s+/g, " ").trim();
 }
-function speechForReply(content) {
+function speechForReply(content, maxLines = 0) {
+  const limited = (lines2) => maxLines > 0 ? lines2.slice(0, maxLines) : lines2;
   const explicit = extractSpokenSummary(content);
-  if (explicit) return explicit.split("\n").slice(0, 4).join("\n").trim();
+  if (explicit) return limited(explicit.split("\n")).join("\n").trim();
   const cleaned = stripSpokenSummary(stripThought(content)).replace(/```[\s\S]*?```/g, "");
-  return cleaned.split("\n").map((line) => line.trim()).filter((line) => line && !/^(builder|plan|build)\b/i.test(line)).filter((line) => !/builder\s*[·.•-]?\s*rappel/i.test(line)).filter((line) => !/system\s*prompt/i.test(line)).filter((line) => !line.startsWith("```") && !/^\s*[-*+]\s+`/.test(line)).slice(0, 4).join("\n").trim();
+  const lines = cleaned.split("\n").map((line) => line.trim()).filter((line) => line && !/^(builder|plan|build)\b/i.test(line)).filter((line) => !/builder\s*[·.•-]?\s*rappel/i.test(line)).filter((line) => !/system\s*prompt/i.test(line)).filter((line) => !line.startsWith("```") && !/^\s*[-*+]\s+`/.test(line));
+  return limited(lines).join("\n").trim();
 }
 function summarizeForSpeech(content, maxLength = 320) {
   const summary = extractSpokenSummary(content);
@@ -339,14 +341,14 @@ var ReplyBus = class {
   notBefore = /* @__PURE__ */ new Map();
   queue = [];
   cursor = 0;
-  stage(sessionId, messageId, text, at = Date.now()) {
+  stage(sessionId, messageId, text, at = Date.now(), replace = false) {
     const key = `${sessionId}:${messageId}`;
     if (!sessionId || !messageId || !text.trim() || this.seen.has(key)) return false;
     if (at < (this.notBefore.get(sessionId) ?? 0)) return false;
     if (this.suppressed.has(sessionId)) return false;
     this.seen.add(key);
     this.rememberSeen(key);
-    const pending = this.pending.get(sessionId) ?? [];
+    const pending = replace ? [] : this.pending.get(sessionId) ?? [];
     pending.push({ messageId, text: text.trim(), at });
     this.pending.set(sessionId, pending);
     return true;
@@ -401,6 +403,7 @@ var ReplyBus = class {
       this.suppressed.delete(sessionId);
       this.notBefore.delete(sessionId);
       this.queue = this.queue.filter((reply) => reply.sessionId !== sessionId);
+      this.cursor = this.queue.reduce((max, reply) => Math.max(max, reply.id), 0);
       return;
     }
     this.pending.clear();
@@ -487,6 +490,10 @@ function register(registry) {
     "assets/voice.css",
     "assets/runtime.js",
     "assets/voice-worklet.js",
+    "assets/rnnoise.js",
+    "assets/rnnoise-worklet.js",
+    "assets/rnnoise.wasm",
+    "assets/rnnoise_simd.wasm",
     "assets/control.html",
     "assets/control.js",
     "assets/control.css"
@@ -550,8 +557,12 @@ function register(registry) {
   registry.registerRpc("voice.stop", (params, context) => {
     const sessionId = sessionIdFrom(params, context);
     finalReplies.delete(sessionId);
+    replyBus.clear(sessionId);
     replyBus.suppress(sessionId);
     turn = standbyTurn();
+    store.set("lastSpoken.text", "");
+    store.set("lastSpoken.at", 0);
+    store.set("lastSpoken.messageId", "");
     return { ok: true, taskCancelled: false };
   });
   registry.registerRpc("voice.resumeReplies", (params, context) => {
@@ -750,7 +761,7 @@ function register(registry) {
   });
   function publishFinalReply(sessionId, messageId, text) {
     if (!sessionId || !messageId || !text || !readToggles(store).pluginEnabled) return;
-    const staged = replyBus.stage(sessionId, messageId, text);
+    const staged = replyBus.stage(sessionId, messageId, text, Date.now(), true);
     finalReplies.delete(sessionId);
     if (!staged) return;
     replyBus.publishAll(sessionId);

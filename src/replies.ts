@@ -25,14 +25,14 @@ export class ReplyBus {
   private queue: VoiceReply[] = []
   private cursor = 0
 
-  stage(sessionId: string, messageId: string, text: string, at = Date.now()): boolean {
+  stage(sessionId: string, messageId: string, text: string, at = Date.now(), replace = false): boolean {
     const key = `${sessionId}:${messageId}`
     if (!sessionId || !messageId || !text.trim() || this.seen.has(key)) return false
     if (at < (this.notBefore.get(sessionId) ?? 0)) return false
     if (this.suppressed.has(sessionId)) return false
     this.seen.add(key)
     this.rememberSeen(key)
-    const pending = this.pending.get(sessionId) ?? []
+    const pending = replace ? [] : (this.pending.get(sessionId) ?? [])
     pending.push({ messageId, text: text.trim(), at })
     this.pending.set(sessionId, pending)
     return true
@@ -93,6 +93,7 @@ export class ReplyBus {
       this.suppressed.delete(sessionId)
       this.notBefore.delete(sessionId)
       this.queue = this.queue.filter((reply) => reply.sessionId !== sessionId)
+      this.cursor = this.queue.reduce((max, reply) => Math.max(max, reply.id), 0)
       return
     }
     this.pending.clear()

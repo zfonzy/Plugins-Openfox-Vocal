@@ -16,7 +16,7 @@ def client(monkeypatch):
     engines.state = EngineState(
         stt_ready=True,
         tts_ready=True,
-        stt_model="nvidia/parakeet-tdt-0.6b-v3",
+        stt_model="mistralai/Voxtral-Mini-4B-Realtime-2602",
         stt_device="cuda",
         tts_device="cuda",
         cuda_available=True,
@@ -49,10 +49,10 @@ def test_health_reports_cuda_and_engines(client):
     payload = response.json()
     assert payload["ok"] is True
     assert payload["cuda"] is True
-    assert payload["stt"]["model"] == "nvidia/parakeet-tdt-0.6b-v3"
+    assert payload["stt"]["model"] == "mistralai/Voxtral-Mini-4B-Realtime-2602"
     assert payload["tts"]["engine"] == "piper"
     assert payload["tts"]["voice"] == "piper-siwis"
-    assert payload["stt"]["engine"] == "parakeet"
+    assert payload["stt"]["engine"] == "voxtral"
 
 
 def test_voices_lists_french_voice(client):

@@ -107,6 +107,23 @@ describe('SpeechQueue', () => {
     h.queue.cancel()
   })
 
+  it('appends new sentences without cancelling active playback', async () => {
+    const h = harness()
+    h.queue.enqueueMany(['Première.'])
+    await flush()
+    h.prepareGates.get('Première.')!.resolve('audio-1')
+    await flush()
+    expect(h.played).toEqual(['Première.'])
+    h.queue.enqueueMany(['Deuxième.'])
+    await flush()
+    expect(h.events.some((event) => event.type === 'cancel')).toBe(false)
+    h.playGates.get('Première.')!.resolve('ended')
+    h.prepareGates.get('Deuxième.')!.resolve('audio-2')
+    await flush()
+    expect(h.played).toEqual(['Première.', 'Deuxième.'])
+    h.queue.cancel()
+  })
+
   it('restarts cleanly when a new reply replaces active playback', async () => {
     const h = harness()
     h.queue.enqueueMany(['Ancienne.'])

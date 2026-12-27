@@ -10,12 +10,12 @@
     service: (params.get('service') || 'http://127.0.0.1:8791').replace(/\/+$/, ''),
     language: params.get('language') || 'fr',
     voice: params.get('voice') || 'piper-siwis',
-    speed: Number(params.get('speed') || '1') || 1,
+    speed: Number(params.get('speed') || '1.1') || 1.1,
     readReplies: params.get('read') !== '0',
     readCode: params.get('readcode') === '1',
     hotkey: params.get('hotkey') || 'ctrl+shift+space',
     silenceMs: Number(params.get('silence') || '450') || 450,
-    maxSeconds: Number(params.get('maxseconds') || '90') || 90,
+    maxSeconds: Number(params.get('maxseconds') || '300') || 300,
     sensitivity: Number(params.get('sens') || '1') || 1,
     inputDevice: params.get('mic') || '',
     sttEnabled: params.get('stt') !== '0',
@@ -52,12 +52,17 @@
     context: null,
     source: null,
     captureNode: null,
+    noiseNode: null,
+    captureSink: null,
     analyser: null,
     detector: null,
     queue: null,
     speaking: false,
     captureRequested: false,
     capturing: false,
+    captureHasUserSignal: false,
+    captureUserAccepted: false,
+    recognitionStandby: false,
     busy: false,
     micOpen: true,
     recognitionEpoch: 0,
@@ -70,13 +75,19 @@
     replyDrainResolve: null,
     replyPollBusy: false,
     lastSpokenMessageId: '',
+    summaryPlayed: false,
     lastSubmitAt: 0,
+    lastQuestionAt: 0,
+    sessionReplyMessageId: '',
+    lastUserMessageId: '',
     speechEpoch: 0,
     playbackSource: null,
+    playbackGain: null,
     events: [],
     serviceDown: false,
     timerHandle: null,
     replyTimer: null,
+    listenTimer: null,
     disposed: false,
   }
   let audioContext = null
@@ -194,8 +205,26 @@
     }
     try {
       state.stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints() })
-      await context.audioWorklet.addModule('voice-worklet.js')
       const source = context.createMediaStreamSource(state.stream)
+      let input = source
+      if (context.sampleRate === 48000) {
+        try {
+          const { loadRnnoise, RnnoiseWorkletNode } = await import('./rnnoise.js')
+          const wasmBinary = await loadRnnoise({ url: 'rnnoise.wasm', simdUrl: 'rnnoise_simd.wasm' })
+          await context.audioWorklet.addModule('rnnoise-worklet.js')
+          const noiseNode = new RnnoiseWorkletNode(context, { maxChannels: 1, wasmBinary })
+          source.connect(noiseNode)
+          input = noiseNode
+          state.noiseNode = noiseNode
+          trace('rnnoise-started')
+        } catch (error) {
+          trace(`rnnoise-unavailable:${error}`)
+          if (state.noiseNode) state.noiseNode.destroy()
+          state.noiseNode = null
+          input = source
+        }
+      }
+      await context.audioWorklet.addModule('voice-worklet.js')
       const node = new AudioWorkletNode(context, 'openfox-voice-capture', {
         numberOfInputs: 1,
         numberOfOutputs: 1,
@@ -203,8 +232,11 @@
         channelCount: 1,
         channelCountMode: 'explicit',
       })
+      const captureSink = context.createGain()
+      captureSink.gain.value = 0
       state.source = source
       state.captureNode = node
+      state.captureSink = captureSink
       state.detector = new runtime.SpeechDetector({
         sampleRate: context.sampleRate,
         silenceMs: config.silenceMs,
@@ -212,11 +244,11 @@
         sensitivity: config.sensitivity,
         minSpeechMs: 180,
         preRollMs: 300,
-        playbackVoiceFrames: 3,
       })
       node.port.onmessage = (event) => onAudioFrame(event.data)
-      source.connect(node)
-      node.connect(context.destination)
+      input.connect(node)
+      node.connect(captureSink)
+      captureSink.connect(context.destination)
       setMicOpen(true)
       syncDetectorPlayback()
       setStatus(speaking() ? 'Voix… parlez pour interrompre' : 'Parlez quand vous voulez')
@@ -233,6 +265,8 @@
     state.recognitionEpoch += 1
     state.busy = false
     state.capturing = false
+    state.captureHasUserSignal = false
+    state.captureUserAccepted = false
     if (state.replyTimer) clearTimeout(state.replyTimer)
     state.replyTimer = null
     if (state.detector) state.detector.reset()
@@ -244,15 +278,21 @@
       state.captureNode.port.onmessage = null
       state.captureNode.disconnect()
     }
+    if (state.noiseNode) state.noiseNode.destroy()
+    if (state.captureSink) state.captureSink.disconnect()
     if (state.source) state.source.disconnect()
     if (state.stream) {
       for (const track of state.stream.getTracks()) track.stop()
     }
     state.captureNode = null
+    state.noiseNode = null
+    state.captureSink = null
     state.source = null
     state.stream = null
     state.detector = null
     state.micOpen = false
+    waveLevels.mic = []
+    paintWave(els.waveMic, 'mic', false)
     stopTimer()
     renderControls()
   }
@@ -271,8 +311,9 @@
   function onAudioFrame(frame) {
     if (!frame || frame.type !== 'audio' || !state.detector || recognitionBlocked()) return
     updateLevel(frame.rawRms || frame.rms || 0)
-    if (state.busy || !state.micOpen) return
-    if (speaking() && !state.detector.capturing && frame.referenceActive && runtime.echoDominated(frame)) return
+    if (state.busy || !state.micOpen || state.recognitionStandby) return
+    const userFrame = runtime.isUserAudioFrame(frame, speaking())
+    if (state.detector.capturing && userFrame) state.captureHasUserSignal = true
     const result = state.detector.process({
       samples: frame.samples,
       rms: frame.rms,
@@ -280,8 +321,28 @@
     })
     if (result.started) {
       state.capturing = true
+      state.captureHasUserSignal = userFrame
+      state.captureUserAccepted = false
+      if (speaking() && !userFrame) {
+        trace(`playback-echo:onset-ignored:${frame.rms.toFixed(4)}:${frame.rawRms.toFixed(4)}`)
+      }
+    }
+    const acceptedOnset = runtime.shouldAcceptUserOnset({
+      resultStarted: result.started,
+      capturing: state.capturing,
+      userAccepted: state.captureUserAccepted,
+      userFrame,
+      speaking: speaking(),
+    })
+    if (acceptedOnset) {
+      state.captureUserAccepted = true
+      state.captureHasUserSignal = true
+      state.capturing = true
       state.recognitionEpoch += 1
       const epoch = state.recognitionEpoch
+      trace(`interrupt-detail:user:${frame.rms.toFixed(4)}:${frame.rawRms.toFixed(4)}:${frame.correlation ?? 0}:${frame.residualRatio ?? 1}:${frame.referenceActive === true}`)
+      state.replyQueue = []
+      state.summaryPlayed = true
       interruptSpeech('user')
       setMicOpen(true)
       setStatus('Je vous écoute…')
@@ -291,6 +352,8 @@
     }
     if (result.discarded) {
       state.capturing = false
+      state.captureHasUserSignal = false
+      state.captureUserAccepted = false
       stopTimer()
       if (config.sttEnabled) syncDetectorPlayback()
       return
@@ -298,6 +361,16 @@
     if (result.completed) {
       state.capturing = false
       stopTimer()
+      if (runtime.shouldRejectEchoUtterance(result.completed !== null, state.captureHasUserSignal, speaking())) {
+        state.captureHasUserSignal = false
+        state.captureUserAccepted = false
+        state.detector.reset()
+        trace('playback-echo:utterance-ignored')
+        syncDetectorPlayback()
+        return
+      }
+      state.captureHasUserSignal = false
+      state.captureUserAccepted = false
       const epoch = ++state.recognitionEpoch
       setMicOpen(false)
       void transcribe(result.completed, epoch)
@@ -382,7 +455,9 @@
       const decision = runtime.classifyUtterance(String(payload.text || ''))
       trace(`stt:${decision.action}:${decision.text.slice(0, 60)}`)
       if (decision.action === 'ignore') {
-        resumeListening()
+        trace(`stt-ignored:${String(payload.text || '').slice(0, 80)}`)
+        setMicOpen(false)
+        resumeListening(1200)
         return
       }
       if (decision.action === 'stop') {
@@ -404,6 +479,8 @@
   async function submitUtterance(text, interaction = state.interactionEpoch) {
     if (interaction !== state.interactionEpoch) return
     state.busy = true
+    state.summaryPlayed = false
+    state.replyQueue = []
     const utteranceId = `voice-${Date.now()}-${++state.utteranceSequence}`
     clearTranscript()
     setMicOpen(true)
@@ -417,16 +494,11 @@
       })
       if (interaction !== state.interactionEpoch) return
       if (!accepted || !accepted.ok) throw new Error(accepted && accepted.error ? accepted.error : 'send rejected')
-      const response = await api(`/api/sessions/${encodeURIComponent(config.sessionId)}/message`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ content: text }),
-      })
+      await sendThroughComposer(String(accepted.text || text))
       if (interaction !== state.interactionEpoch) return
-      if (response.status === 401 || response.status === 403) throw new Error('authentification OpenFox requise')
-      if (!response.ok) throw new Error(`envoi HTTP ${response.status}`)
-      const result = { ok: true, status: response.status }
       state.lastSubmitAt = Date.now()
+      state.lastQuestionAt = state.lastSubmitAt
+      state.sessionReplyMessageId = ''
       await rpc('voice.resumeReplies', { sessionId: config.sessionId, at: state.lastSubmitAt })
       if (interaction !== state.interactionEpoch) return
       resetInteraction()
@@ -452,6 +524,35 @@
     els.transcript.removeAttribute('title')
   }
 
+  function composerDocument() {
+    try {
+      if (window.parent && window.parent !== window) return window.parent.document
+    } catch (_) {}
+    return document
+  }
+
+  function setNativeValue(element, value) {
+    const view = element.ownerDocument.defaultView || window
+    const prototype = element.tagName === 'TEXTAREA' ? view.HTMLTextAreaElement.prototype : view.HTMLInputElement.prototype
+    const descriptor = Object.getOwnPropertyDescriptor(prototype, 'value')
+    if (descriptor && descriptor.set) descriptor.set.call(element, value)
+    else element.value = value
+  }
+
+  async function sendThroughComposer(text) {
+    const doc = composerDocument()
+    const textarea = doc.getElementById('openfox-chat-textarea') || doc.querySelector('[data-testid="chat-input-textarea"]')
+    const send = doc.querySelector('[data-testid="chat-send-button"]')
+    if (!textarea || !send) throw new Error('composer OpenFox indisponible')
+    const view = doc.defaultView || window
+    setNativeValue(textarea, text)
+    textarea.dispatchEvent(new view.Event('input', { bubbles: true }))
+    textarea.dispatchEvent(new view.Event('change', { bubbles: true }))
+    await new Promise((resolve) => view.requestAnimationFrame(() => view.requestAnimationFrame(resolve)))
+    if (send.disabled) throw new Error('bouton Envoyer indisponible')
+    send.click()
+  }
+
   function scheduleReplyWatchdog() {
     if (state.replyTimer) clearTimeout(state.replyTimer)
     state.replyTimer = setTimeout(() => {
@@ -460,14 +561,21 @@
     }, 120000)
   }
 
-  function resumeListening() {
+  function resumeListening(delayMs = 0) {
     resetInteraction()
-    setMicOpen(!recognitionBlocked())
-    syncDetectorPlayback()
-    if (!recognitionBlocked()) {
-      if (!state.stream) void startCapture()
-      setStatus(speaking() ? 'Voix… parlez pour interrompre' : 'Parlez quand vous voulez')
+    if (state.listenTimer) clearTimeout(state.listenTimer)
+    state.listenTimer = null
+    const resume = () => {
+      state.listenTimer = null
+      setMicOpen(!recognitionBlocked())
+      syncDetectorPlayback()
+      if (!recognitionBlocked()) {
+        if (!state.stream) void startCapture()
+        setStatus(speaking() ? 'Voix… parlez pour interrompre' : 'Parlez quand vous voulez')
+      }
     }
+    if (delayMs > 0) state.listenTimer = setTimeout(resume, delayMs)
+    else resume()
   }
 
   function initializeQueue() {
@@ -514,11 +622,13 @@
       const gain = context.createGain()
       const analyser = context.createAnalyser()
       analyser.fftSize = 512
+      gain.gain.value = config.ttsEnabled ? 1 : 0
       source.buffer = prepared.buffer
       source.connect(gain)
       gain.connect(analyser)
       analyser.connect(context.destination)
       state.playbackSource = source
+      state.playbackGain = gain
       state.analyser = analyser
       if (state.captureNode) {
         const referenceSamples = prepared.buffer.getChannelData(0).slice()
@@ -542,6 +652,7 @@
         gain.disconnect()
         analyser.disconnect()
         if (state.playbackSource === source) state.playbackSource = null
+        if (state.playbackGain === gain) state.playbackGain = null
         if (state.captureNode) state.captureNode.port.postMessage({ type: 'clear-reference', id: prepared.id })
         state.analyser = null
         stopWaveform()
@@ -563,9 +674,14 @@
     if (event.type === 'play-start') {
       const wasSpeaking = state.speaking
       state.speaking = true
+      state.recognitionStandby = true
+      state.capturing = false
+      state.captureHasUserSignal = false
+      state.captureUserAccepted = false
+      if (state.detector) state.detector.reset()
       syncDetectorPlayback()
       if (!wasSpeaking) notifyTurn('speak')
-      setStatus('Voix… parlez pour interrompre')
+      setStatus('Voix… micro en veille')
       return
     }
     if (event.type === 'prepare-failed' || event.type === 'play-failed') {
@@ -578,13 +694,15 @@
     }
     if (event.type === 'idle') {
       const wasSpeaking = state.speaking
+      state.speaking = false
+      state.recognitionStandby = false
       if (state.replyDrainResolve) {
         const resolve = state.replyDrainResolve
         state.replyDrainResolve = null
         resolve()
+      } else {
+        void drainReplyQueue()
       }
-      void drainReplyQueue()
-      state.speaking = false
       if (state.captureNode) state.captureNode.port.postMessage({ type: 'clear-reference' })
       syncDetectorPlayback()
       if (wasSpeaking) notifyTurn('speak-end')
@@ -598,9 +716,19 @@
   }
 
   function interruptSpeech(reason) {
+    trace(`interrupt-call:${reason}:${state.speaking}:${state.queue ? state.queue.pending : 0}:${state.replyQueue.length}`)
+    state.recognitionStandby = false
     state.speechEpoch += 1
+    state.replyQueue = []
+    state.summaryPlayed = true
+    if (state.playbackGain) state.playbackGain.gain.value = 0
     if (state.queue) state.queue.cancel(reason)
     state.speaking = false
+    if (state.replyDrainResolve) {
+      const resolve = state.replyDrainResolve
+      state.replyDrainResolve = null
+      resolve()
+    }
     if (state.playbackSource) {
       try { state.playbackSource.stop() } catch (_) {}
     }
@@ -610,6 +738,11 @@
   }
 
   async function stopVoiceOnly() {
+    state.replyQueue = []
+    state.replyCursor = 0
+    state.replyInitialized = false
+    state.lastSpokenMessageId = ''
+    state.sessionReplyMessageId = ''
     interruptSpeech('stop')
     await rpc('voice.stop', { sessionId: config.sessionId }).catch(() => undefined)
     resetInteraction()
@@ -619,10 +752,9 @@
   }
 
   async function speakReply(reply) {
-    if (!config.readReplies || !config.ttsEnabled || !config.pluginEnabled) return false
+    if (!config.readReplies || !config.ttsEnabled || !config.pluginEnabled || state.summaryPlayed) return false
     if (state.lastSpokenMessageId === reply.messageId) return true
-    state.interactionEpoch += 1
-    interruptSpeech('replace')
+    trace(`reply-speak:${reply.messageId}`)
     const epoch = state.speechEpoch
     try {
       const prepared = await rpc('voice.prepareSpeech', { text: reply.text, readCode: config.readCode })
@@ -632,6 +764,8 @@
       const sentences = runtime.splitSentences(text)
       if (!sentences.length) return false
       state.lastSpokenMessageId = reply.messageId
+      state.summaryPlayed = true
+      state.replyQueue = []
       if (state.replyTimer) clearTimeout(state.replyTimer)
       state.replyTimer = null
       await rpc('voice.recordSpoken', { text, messageId: reply.messageId })
@@ -651,47 +785,87 @@
   async function drainReplyQueue() {
     if (state.replyDraining) return
     state.replyDraining = true
+    trace('reply-drain:start')
     try {
       while (state.replyQueue.length > 0 && !state.disposed) {
         const reply = state.replyQueue[0]
         const started = await speakReply(reply)
-        if (!started) {
-          state.replyQueue.shift()
-          continue
-        }
-        state.replyCursor = Math.max(state.replyCursor, Number(reply.id || 0))
         state.replyQueue.shift()
-        if (speaking()) await new Promise((resolve) => { state.replyDrainResolve = resolve })
+        state.replyCursor = Math.max(state.replyCursor, Number(reply.id || 0))
+        trace(`reply-drain:${reply.messageId}:${started ? 'queued' : 'skipped'}`)
+        if (started) await new Promise((resolve) => { state.replyDrainResolve = resolve })
       }
     } finally {
       state.replyDraining = false
+      trace('reply-drain:end')
     }
   }
 
   async function resolveReply(candidate) {
     if (candidate.role && candidate.role !== 'assistant') return null
-    if (candidate.text && candidate.role === 'assistant') return candidate
+    const text = typeof candidate.text === 'string' ? candidate.text.trim() : ''
+    if (!text) {
+      trace(`reply-empty:${candidate.messageId || 'unknown'}`)
+      return null
+    }
+    return Object.assign({}, candidate, { role: 'assistant', text })
+  }
+
+  async function pollCompletedSessionReply() {
+    if (state.disposed || !config.sessionId || state.busy || state.capturing || speaking()) return
+    const interaction = state.interactionEpoch
     try {
       const response = await api(`/api/sessions/${encodeURIComponent(config.sessionId)}?full=true`)
-      if (response.status === 401 || response.status === 403) throw new Error('authentification OpenFox requise')
-      if (!response.ok) return null
+      if (!response.ok || interaction !== state.interactionEpoch) return
       const payload = await response.json()
       const messages = Array.isArray(payload.messages) ? payload.messages : []
-      const message = messages.find((item) => item.id === candidate.messageId)
-      if (!message || message.role !== 'assistant' || message.isStreaming) return null
-      return Object.assign({}, candidate, {
-        role: 'assistant',
-        text: message.content || '',
-        messageId: message.id,
+      const lastUserIndex = messages.findLastIndex((message) => message && message.role === 'user')
+      const lastUser = lastUserIndex >= 0 ? messages[lastUserIndex] : null
+      const lastUserId = lastUser && typeof lastUser.id === 'string' ? lastUser.id : ''
+      if (lastUserId) {
+        if (!state.lastUserMessageId) {
+          state.lastUserMessageId = lastUserId
+          if (!state.lastQuestionAt && !state.lastSubmitAt) return
+        } else if (runtime.isNewUserTurn(state.summaryPlayed, state.lastUserMessageId, lastUserId)) {
+          state.lastUserMessageId = lastUserId
+          state.summaryPlayed = false
+          state.replyQueue = []
+          state.sessionReplyMessageId = ''
+          trace(`user-turn:new:${lastUserId}`)
+        } else if (lastUserId !== state.lastUserMessageId) {
+          state.lastUserMessageId = lastUserId
+        }
+      }
+      if (state.summaryPlayed) return
+      if (payload.session && payload.session.isRunning === true) return
+      const questionAt = state.lastQuestionAt || state.lastSubmitAt
+      const turnMessages = lastUserIndex >= 0 ? messages.slice(lastUserIndex + 1) : messages
+      const candidate = turnMessages.findLast((message) => {
+        if (!message || message.role !== 'assistant' || message.isStreaming === true) return false
+        if (message.isComplete === true && message.completeReason && message.completeReason !== 'complete') return false
+        const timestamp = typeof message.timestamp === 'number' ? message.timestamp : Date.parse(message.timestamp)
+        return lastUserIndex >= 0 || (Number.isFinite(timestamp) && timestamp >= questionAt)
       })
+      if (!candidate || !candidate.id || candidate.id === state.sessionReplyMessageId || candidate.id === state.lastSpokenMessageId) return
+      const text = typeof candidate.content === 'string' ? candidate.content.trim() : ''
+      if (!text) return
+      state.sessionReplyMessageId = candidate.id
+      trace(`session-reply:${candidate.id}`)
+      const accepted = await rpc('voice.stageReply', {
+        sessionId: config.sessionId,
+        messageId: candidate.id,
+        role: 'assistant',
+        text,
+        streaming: false,
+      })
+      if (interaction === state.interactionEpoch && accepted && accepted.ok) await pollReplies()
     } catch (error) {
-      trace(`reply-resolve-error:${error}`)
-      return null
+      trace(`session-reply-error:${error}`)
     }
   }
 
   async function pollReplies() {
-    if (state.replyPollBusy || state.disposed || !config.sessionId || state.busy || state.capturing || speaking()) return
+    if (state.summaryPlayed || state.replyPollBusy || state.disposed || !config.sessionId || state.busy || state.capturing || speaking()) return
     state.replyPollBusy = true
     const interaction = state.interactionEpoch
     try {
@@ -701,18 +875,19 @@
         initialize: !state.replyInitialized,
       })
       if (interaction !== state.interactionEpoch) return
-      const wasInitialized = state.replyInitialized
       state.replyInitialized = true
-      if (!wasInitialized) {
-        const pending = Array.isArray(result.items) ? result.items : []
-        state.replyCursor = pending.length ? Math.max(0, Math.min(...pending.map((item) => Number(item.id || 1) - 1))) : Number(result.cursor || 0)
-        return
-      }
       const items = Array.isArray(result.items) ? result.items : []
       const candidates = items.filter((item) => !item.sessionId || item.sessionId === config.sessionId)
+      trace(`reply-poll:${candidates.length}`)
       for (const candidate of candidates) {
+        if (state.replyQueue.some((item) => item.id === candidate.id) || state.replyDraining) break
         const reply = await resolveReply(candidate)
-        if (!reply || interaction !== state.interactionEpoch) continue
+        if (interaction !== state.interactionEpoch) return
+        if (!reply) {
+          state.replyCursor = Math.max(state.replyCursor, Number(candidate.id || 0))
+          continue
+        }
+        trace(`reply-ready:${reply.messageId}`)
         if (!state.replyQueue.some((item) => item.messageId === reply.messageId) && state.lastSpokenMessageId !== reply.messageId) {
           state.replyQueue.push(reply)
         }
@@ -875,7 +1050,21 @@
       (event.key.toLowerCase() === key || event.code.toLowerCase() === key || event.code.toLowerCase() === `key${key}`)
   }
 
-  els.mic.addEventListener('click', () => void toggleRecognition())
+  function interruptForUser() {
+    state.recognitionStandby = false
+    state.captureUserAccepted = false
+    interruptSpeech('user')
+    setMicOpen(true)
+    setStatus('Je vous écoute…')
+  }
+
+  els.mic.addEventListener('click', () => {
+    if (speaking() || state.recognitionStandby) {
+      interruptForUser()
+      return
+    }
+    void toggleRecognition()
+  })
   els.speaker.addEventListener('click', () => void toggleSynthesis())
   els.power.addEventListener('click', () => void togglePluginPower())
   els.voiceSelect.addEventListener('change', () => {
@@ -893,6 +1082,10 @@
   document.addEventListener('keydown', (event) => {
     if (!matchesHotkey(event) || !config.sttEnabled) return
     event.preventDefault()
+    if (speaking() || state.recognitionStandby) {
+      interruptForUser()
+      return
+    }
     void toggleRecognition()
   })
   window.addEventListener('resize', layoutWaveform)
@@ -915,12 +1108,16 @@
     capturing: state.capturing,
     busy: state.busy,
     micOpen: state.micOpen,
+    recognitionStandby: state.recognitionStandby,
     capture: Boolean(state.stream),
     worklet: Boolean(state.captureNode),
     queue: state.queue ? state.queue.pending : 0,
     replyCursor: state.replyCursor,
+    replyInitialized: state.replyInitialized,
+    replyPending: state.replyQueue.length,
+    replyDraining: state.replyDraining,
     lastSpokenMessageId: state.lastSpokenMessageId,
-    events: state.events.slice(-20),
+    events: state.events.slice(-160),
   })
 
   layoutWaveform()
@@ -938,6 +1135,7 @@
       setStatus('Service vocal hors ligne', true)
     }
     setInterval(() => void pollReplies(), 300)
+    setInterval(() => void pollCompletedSessionReply(), 300)
     setInterval(() => void refreshState(), 8000)
     setInterval(() => void rpc('voice.heartbeat', {}).catch(() => undefined), 15000)
     void rpc('voice.heartbeat', {}).catch(() => undefined)

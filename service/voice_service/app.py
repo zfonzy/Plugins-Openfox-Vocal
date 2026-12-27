@@ -8,12 +8,20 @@ import time
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from .engines import FRENCH_VOICES, SAMPLE_RATE, EngineConfig, VoiceEngines, encode_wav, resolve_voice
+from .engines import (
+    FRENCH_VOICES,
+    SAMPLE_RATE,
+    AudioTooLongError,
+    EngineConfig,
+    VoiceEngines,
+    encode_wav,
+    resolve_voice,
+)
 from .textprep import SpeechOptions, markdown_to_speech, plain_to_speech
 
 logging.basicConfig(
@@ -23,13 +31,35 @@ logging.basicConfig(
 logger = logging.getLogger("openfox_voice.app")
 
 app = FastAPI(title="OpenFox Voice Service", version="1.0.0")
+
+
+def _allowed_origins() -> set[str]:
+    configured = os.environ.get(
+        "OPENFOX_VOICE_ALLOWED_ORIGINS",
+        "http://localhost:10369,http://127.0.0.1:10369",
+    )
+    return {origin.strip().rstrip("/") for origin in configured.split(",") if origin.strip()}
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=sorted(_allowed_origins()),
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["*"],
+    allow_headers=["content-type"],
 )
+
+
+@app.middleware("http")
+async def protect_voice_routes(request: Request, call_next):
+    origin = request.headers.get("origin")
+    if origin and origin.rstrip("/") not in _allowed_origins():
+        return JSONResponse({"detail": "origin not allowed"}, status_code=403)
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    if request.url.path in {"/stt", "/tts", "/render"}:
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 engines = VoiceEngines(EngineConfig())
 _warmup_lock = threading.Lock()
@@ -54,8 +84,8 @@ class SpeechOptionsModel(BaseModel):
 
 
 class TTSRequest(BaseModel):
-    text: str = Field(min_length=1)
-    voice: str | None = None
+    text: str = Field(min_length=1, max_length=20000)
+    voice: str | None = Field(default=None, max_length=64)
     speed: float = Field(default=1.0, ge=0.5, le=2.0)
     format: str = Field(default="markdown", pattern="^(markdown|plain)$")
     options: SpeechOptionsModel = Field(default_factory=SpeechOptionsModel)
@@ -77,6 +107,13 @@ def _start_warmup() -> None:
 
 
 MAX_STT_BYTES = 16 * 1024 * 1024
+
+
+def _log_text(kind: str, text: str) -> None:
+    if os.environ.get("OPENFOX_VOICE_LOG_CONTENT") == "1":
+        logger.info("%s: %d chars | %s", kind, len(text), text[:160].replace("\n", " "))
+    else:
+        logger.info("%s: %d chars", kind, len(text))
 
 
 def _spoken_text(request: TTSRequest) -> str:
@@ -131,7 +168,9 @@ async def speech_to_text(
         raise HTTPException(status_code=400, detail="empty audio payload")
     try:
         result = engines.transcribe(data, language=language, vad=vad)
-        logger.info("stt: %d chars | %s", len(result.get("text", "")), result.get("text", "")[:160].replace("\n", " "))
+        _log_text("stt", result.get("text", ""))
+    except AudioTooLongError as error:
+        raise HTTPException(status_code=413, detail=str(error)) from error
     except Exception as error:
         logger.exception("Transcription failed")
         raise HTTPException(status_code=503, detail=f"transcription failed: {error}") from error
@@ -143,7 +182,7 @@ def text_to_speech(request: TTSRequest) -> Response:
     spoken = _spoken_text(request)
     if not spoken:
         raise HTTPException(status_code=400, detail="nothing to speak after rendering")
-    logger.info("tts: %d chars | %s", len(spoken), spoken[:100].replace("\n", " "))
+    _log_text("tts", spoken)
     try:
         samples = engines.synthesize(spoken, voice=request.voice, speed=request.speed)
     except Exception as error:
@@ -166,5 +205,5 @@ def text_to_speech(request: TTSRequest) -> Response:
 @app.post("/render")
 def render(request: TTSRequest) -> dict[str, Any]:
     spoken = _spoken_text(request)
-    logger.info("render: %d chars | %s", len(spoken), spoken[:120].replace("\n", " "))
+    _log_text("render", spoken)
     return {"spoken": spoken, "chars": len(spoken)}

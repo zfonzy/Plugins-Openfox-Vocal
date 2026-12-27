@@ -20,14 +20,14 @@ export const DEFAULT_SETTINGS: VoiceSettings = {
   assetBase: '/api/plugins/openfox-voice/assets',
   language: 'fr',
   voice: 'piper-siwis',
-  speed: 1,
+  speed: 1.1,
   readReplies: true,
   readCode: false,
   hotkey: 'ctrl+shift+space',
   inputDevice: '',
   sensitivity: 1,
   silenceMs: 450,
-  maxSeconds: 90,
+  maxSeconds: 300,
 }
 
 const clamp = (value: number, min: number, max: number): number =>
@@ -67,7 +67,7 @@ export function normalizeSettings(raw: Record<string, unknown> | undefined): Voi
     inputDevice: typeof values.inputDevice === 'string' ? values.inputDevice.trim() : '',
     sensitivity: clamp(Number(values.sensitivity ?? DEFAULT_SETTINGS.sensitivity), 0.5, 3),
     silenceMs: clamp(Number(values.silenceMs ?? DEFAULT_SETTINGS.silenceMs), 300, 450),
-    maxSeconds: clamp(requestedMaxSeconds === 30 ? DEFAULT_SETTINGS.maxSeconds : requestedMaxSeconds, 5, 300),
+    maxSeconds: clamp([30, 90, 120, 200].includes(requestedMaxSeconds) ? DEFAULT_SETTINGS.maxSeconds : requestedMaxSeconds, 5, 300),
   }
 }
 
